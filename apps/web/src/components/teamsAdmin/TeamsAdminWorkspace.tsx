@@ -19,6 +19,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { TeamsAdminAuditView } from "./TeamsAdminAuditView";
 import { TeamsAdminAuthGate } from "./TeamsAdminAuthGate";
 import { publishTeamsAdminOpenCount } from "./teamsAdminBadge";
+import { useTeamsAdminNavRequest } from "./teamsAdminThreadLinks";
 import {
   type DashboardOverviewResponse,
   type TeamsAdminAuthStatus,
@@ -75,6 +76,16 @@ export function TeamsAdminWorkspace(props: TeamsAdminWorkspaceProps) {
   const [deepLinkReportId, setDeepLinkReportId] = useState<string | null>(null);
   const [deepLinkAccountId, setDeepLinkAccountId] = useState<string | null>(null);
   const [auditTarget, setAuditTarget] = useState<string | undefined>(undefined);
+  const navRequest = useTeamsAdminNavRequest();
+  const [handledNavSeq, setHandledNavSeq] = useState(0);
+
+  if (navRequest && navRequest.seq !== handledNavSeq) {
+    setHandledNavSeq(navRequest.seq);
+    setActiveTab(navRequest.tab);
+    if (navRequest.reportId !== undefined) {
+      setDeepLinkReportId(navRequest.reportId);
+    }
+  }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- checks persisted 256teams owner auth session on mount and retry
   useEffect(() => {
@@ -305,6 +316,7 @@ export function TeamsAdminWorkspace(props: TeamsAdminWorkspaceProps) {
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {activeTab === "feedback" ? (
           <TeamsAdminFeedbackView
+            key={deepLinkReportId ? `report:${deepLinkReportId}` : "feedback"}
             compact={compact}
             initialReportId={deepLinkReportId}
             onOpenPlayer={openPlayerAccount}

@@ -7,6 +7,7 @@ import {
   dismissProviderStatusBannerForSession,
   ProviderStatusBanner,
 } from "./ProviderStatusBanner";
+import { TeamsAdminThreadFeedbackBanner } from "../teamsAdmin/TeamsAdminThreadFeedbackBanner";
 import { dismissThreadErrorBannerForSession, ThreadErrorBanner } from "./ThreadErrorBanner";
 
 /**
@@ -46,6 +47,7 @@ export function ChatBannerLane(props: {
         onDismiss={() => dismissProviderStatusBannerForSession(providerStatusDismissalKey)}
         onOpenProviderSetup={onOpenProviderSetup}
       />
+      <TeamsAdminThreadFeedbackBanner threadId={threadId} />
       <ThreadErrorBanner
         error={threadError}
         errorClass={threadErrorClass}

@@ -53,6 +53,7 @@ import {
   newCommandId,
   teamsAdminClient,
 } from "./teamsAdminClient";
+import { linkFeedbackReportsToThread, toLinkedFeedbackRef } from "./teamsAdminThreadLinks";
 
 interface TeamsAdminFeedbackViewProps {
   readonly compact: boolean;
@@ -155,24 +156,45 @@ function defaultResolutionForCategory(category: string): FeedbackResolutionType 
   return "answered";
 }
 
-function buildFixInThreadPrompt(report: FeedbackReport): string {
-  const lines = [
-    `Investigate and fix this 256teams ${report.category} feedback report:`,
-    "",
-    `- Report ID: ${report.id}`,
-    `- Submitter: ${report.submitter}${report.accountId ? ` (account ${report.accountId})` : ""}`,
-    `- Status / Priority: ${report.status} / ${report.priority}`,
-    ...(report.path ? [`- Page path: ${report.path}`] : []),
-    ...(report.clientBuild ? [`- Client build: ${report.clientBuild}`] : []),
-    ...(report.cloudflareVersion ? [`- Cloudflare version: ${report.cloudflareVersion}`] : []),
-    "",
-    "User report:",
-    report.message,
-  ];
-  if (report.internalNote.trim()) {
-    lines.push("", "Internal note:", report.internalNote.trim());
+function buildFixInThreadPrompt(reports: ReadonlyArray<FeedbackReport>): string {
+  if (reports.length === 1) {
+    const report = reports[0]!;
+    const lines = [
+      `Investigate and fix this 256teams ${report.category} feedback report:`,
+      "",
+      `- Report ID: ${report.id}`,
+      `- Submitter: ${report.submitter}${report.accountId ? ` (account ${report.accountId})` : ""}`,
+      `- Status / Priority: ${report.status} / ${report.priority}`,
+      ...(report.path ? [`- Page path: ${report.path}`] : []),
+      ...(report.clientBuild ? [`- Client build: ${report.clientBuild}`] : []),
+      ...(report.cloudflareVersion ? [`- Cloudflare version: ${report.cloudflareVersion}`] : []),
+      "",
+      "User report:",
+      report.message,
+    ];
+    if (report.internalNote.trim()) {
+      lines.push("", "Internal note:", report.internalNote.trim());
+    }
+    return lines.join("\n");
   }
-  return lines.join("\n");
+
+  const lines = [
+    `Investigate and fix these ${reports.length} related 256teams feedback reports:`,
+    "",
+  ];
+  for (const [index, report] of reports.entries()) {
+    lines.push(
+      `### Report ${index + 1}: ${report.category} (${report.priority}) by ${report.submitter}`,
+      `- Report ID: ${report.id}`,
+      ...(report.accountId ? [`- Account ID: ${report.accountId}`] : []),
+      ...(report.path ? [`- Page path: ${report.path}`] : []),
+      ...(report.clientBuild ? [`- Client build: ${report.clientBuild}`] : []),
+      report.message,
+      ...(report.internalNote.trim() ? [`Internal note: ${report.internalNote.trim()}`] : []),
+      "",
+    );
+  }
+  return lines.join("\n").trim();
 }
 
 function extensionForImageMime(mimeType: string): string {
@@ -468,8 +490,17 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
   }
 
   const [checkedIds, setCheckedIds] = useState<ReadonlyArray<string>>([]);
+  const [onlyScreenshot, setOnlyScreenshot] = useState(false);
+  const [onlyNotifiable, setOnlyNotifiable] = useState(false);
+  const [buildFilter, setBuildFilter] = useState<"all" | "latest" | "older">("all");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkNotice, setBulkNotice] = useState<string | null>(null);
+  const [bulkReplyOpen, setBulkReplyOpen] = useState(false);
+  const [bulkResolution, setBulkResolution] = useState<FeedbackResolutionType>("fixed");
+  const [bulkNotify, setBulkNotify] = useState(true);
+  const [bulkReplyText, setBulkReplyText] = useState(
+    () => "Thanks for reporting. This is fixed in the latest update. Refresh 256teams to grab it.",
+  );
   const [launchingThread, setLaunchingThread] = useState(false);
   const [rewardDrawerOpen, setRewardDrawerOpen] = useState(false);
 
@@ -539,8 +570,6 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
 
   const listLoading = listState.key !== listKey;
   const { reports, total, hasMore, error: listError } = listState;
-  const activeSelectedId = selectedId ?? (!props.compact ? (reports[0]?.id ?? null) : null);
-  const detailKey = activeSelectedId ? `${activeSelectedId}\0${refreshTick}` : null;
 
   // Determine the newest build/deploy version seen in this inbox so older cached reports stand out.
   let newestBuildTimestamp = 0;
@@ -556,6 +585,31 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
       if (report.cloudflareVersion) latestCloudflareVersion = report.cloudflareVersion;
     }
   }
+
+  function isOlderBuildReport(report: FeedbackReport): boolean {
+    return (
+      (latestCloudflareVersion !== null &&
+        report.cloudflareVersion !== null &&
+        report.cloudflareVersion !== latestCloudflareVersion) ||
+      (latestClientBuild !== null &&
+        report.clientBuild !== null &&
+        report.clientBuild !== latestClientBuild)
+    );
+  }
+
+  const filteredReports = reports.filter((report) => {
+    if (onlyScreenshot && !report.hasScreenshot) return false;
+    if (onlyNotifiable && !report.canNotify) return false;
+    if (buildFilter === "older" && !isOlderBuildReport(report)) return false;
+    if (buildFilter === "latest") {
+      if (isOlderBuildReport(report)) return false;
+      if (!report.cloudflareVersion && !report.clientBuild) return false;
+    }
+    return true;
+  });
+
+  const activeSelectedId = selectedId ?? (!props.compact ? (filteredReports[0]?.id ?? null) : null);
+  const detailKey = activeSelectedId ? `${activeSelectedId}\0${refreshTick}` : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches selected report detail and refreshes editor fields
   useEffect(() => {
@@ -592,8 +646,9 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     activeSelectedId && detailState.report?.id === activeSelectedId ? detailState.report : null;
   const detailError = activeSelectedId && detailState.key === detailKey ? detailState.error : null;
 
-  async function handleFixInThread(report: FeedbackReport) {
-    const prompt = buildFixInThreadPrompt(report);
+  async function handleFixInThread(targets: ReadonlyArray<FeedbackReport>) {
+    if (targets.length === 0) return;
+    const prompt = buildFixInThreadPrompt(targets);
     const repo = promptLinkSourceControl.repository(DEFAULT_256TEAMS_REPO_URL);
     const matchingProject = repo ? (findPromptLinkProjects(projects, repo)[0] ?? null) : null;
 
@@ -604,7 +659,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     }
 
     setLaunchingThread(true);
-    let attachedScreenshot = false;
+    let attachedCount = 0;
     const opened = await handleNewThread(
       scopeProjectRef(matchingProject.environmentId, matchingProject.id),
     ).catch(() => null);
@@ -617,8 +672,10 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
 
     const draftStore = useComposerDraftStore.getState();
     draftStore.setPrompt(opened.draftId, prompt);
+    linkFeedbackReportsToThread(opened.threadId, targets.map(toLinkedFeedbackRef));
 
-    if (report.hasScreenshot) {
+    const screenshotTargets = targets.filter((item) => item.hasScreenshot).slice(0, 6);
+    for (const report of screenshotTargets) {
       try {
         const blob = await teamsAdminClient.fetchFeedbackScreenshotBlob(report.id);
         const mimeType = blob.type || "image/png";
@@ -626,7 +683,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
         const fileName = `feedback-${report.id.slice(0, 8)}.${ext}`;
         const file = new File([blob], fileName, { type: mimeType });
         const previewUrl = URL.createObjectURL(file);
-        attachedScreenshot = draftStore.addImage(opened.draftId, {
+        const added = draftStore.addImage(opened.draftId, {
           type: "image",
           id: randomUUID(),
           name: fileName,
@@ -635,42 +692,47 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
           previewUrl,
           file,
         });
+        if (added) attachedCount += 1;
       } catch {
-        attachedScreenshot = false;
+        // Ignore individual screenshot fetch failures so the thread still opens cleanly.
       }
     }
 
     setLaunchingThread(false);
     toastManager.add({
       type: "info",
-      title: gt`Feedback draft ready`,
-      description: attachedScreenshot
-        ? gt`Prompt and player screenshot attached to your 256teams thread.`
-        : gt`Feedback report prompt loaded into your 256teams thread.`,
+      title:
+        targets.length === 1
+          ? gt`Feedback draft ready`
+          : gt`${targets.length} reports linked to draft`,
+      description:
+        attachedCount > 0
+          ? gt`Linked thread ready with ${attachedCount} screenshot(s) attached.`
+          : gt`Linked to your 256teams thread. Mark fixed from the banner once shipped.`,
     });
   }
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (isEditableElement(event.target)) return;
-    if (reports.length === 0) return;
+    if (filteredReports.length === 0) return;
     const key = event.key.toLowerCase();
     if (key === "j" || key === "k") {
       event.preventDefault();
-      const index = reports.findIndex((item) => item.id === activeSelectedId);
+      const index = filteredReports.findIndex((item) => item.id === activeSelectedId);
       const nextIndex =
         key === "j"
           ? index < 0
             ? 0
-            : Math.min(reports.length - 1, index + 1)
+            : Math.min(filteredReports.length - 1, index + 1)
           : index <= 0
             ? 0
             : index - 1;
-      const target = reports[nextIndex];
+      const target = filteredReports[nextIndex];
       if (target) setSelectedId(target.id);
     } else if (key === "f" && selectedReport && !launchingThread) {
       event.preventDefault();
-      void handleFixInThread(selectedReport);
+      void handleFixInThread([selectedReport]);
     }
   });
 
@@ -693,7 +755,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
   }
 
   async function handleBulkStatus(targetStatus: "in_progress" | "done" | "dismissed") {
-    const targets = reports.filter((report) => checkedIds.includes(report.id));
+    const targets = filteredReports.filter((report) => checkedIds.includes(report.id));
     if (targets.length === 0) return;
     setBulkBusy(true);
     setBulkNotice(null);
@@ -717,10 +779,60 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     }
     setBulkBusy(false);
     setCheckedIds([]);
+    setBulkReplyOpen(false);
     setBulkNotice(
       failedCount > 0
         ? gt`Updated ${updatedCount} reports (${failedCount} skipped or conflicted).`
         : gt`Updated ${updatedCount} reports to ${targetStatus.replace("_", " ")}.`,
+    );
+    props.onMutated();
+    setRefreshTick((tick) => tick + 1);
+  }
+
+  async function handleBulkReplyResolve(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const targets = filteredReports.filter((report) => checkedIds.includes(report.id));
+    if (targets.length === 0) return;
+    const hasAnyNotifiable = targets.some((report) => report.canNotify);
+    if (bulkNotify && hasAnyNotifiable && bulkReplyText.trim().length < 3) {
+      setBulkNotice(gt`Write a reply of at least 3 characters (or turn off notify).`);
+      return;
+    }
+    setBulkBusy(true);
+    setBulkNotice(null);
+    let updatedCount = 0;
+    let notifiedCount = 0;
+    let failedCount = 0;
+    for (const report of targets) {
+      const notifyThis = bulkNotify && report.canNotify;
+      try {
+        await teamsAdminClient.updateFeedback(report.id, {
+          status: "done",
+          priority: report.priority,
+          internalNote: report.internalNote,
+          notify: notifyThis,
+          ...(notifyThis ? { resolutionType: bulkResolution, message: bulkReplyText.trim() } : {}),
+          version: report.version,
+          commandId: newCommandId(),
+          reason: notifyThis
+            ? `Bulk resolved (${bulkResolution}) with player reply`
+            : "Bulk resolved without notification",
+        });
+        updatedCount += 1;
+        if (notifyThis) notifiedCount += 1;
+      } catch {
+        failedCount += 1;
+      }
+    }
+    setBulkBusy(false);
+    setCheckedIds([]);
+    setBulkReplyOpen(false);
+    setBulkNotice(
+      failedCount > 0
+        ? gt`Resolved ${updatedCount} (${notifiedCount} notified, ${failedCount} failed).`
+        : notifiedCount > 0
+          ? gt`Resolved ${updatedCount} reports and notified ${notifiedCount} player(s).`
+          : gt`Resolved ${updatedCount} reports.`,
     );
     props.onMutated();
     setRefreshTick((tick) => tick + 1);
@@ -771,18 +883,15 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     setSaving(false);
   }
 
-  const visibleCheckedCount = reports.filter((report) => checkedIds.includes(report.id)).length;
+  const visibleCheckedReports = filteredReports.filter((report) => checkedIds.includes(report.id));
+  const visibleCheckedCount = visibleCheckedReports.length;
+  const allVisibleChecked =
+    filteredReports.length > 0 && visibleCheckedCount === filteredReports.length;
+  const hasQuickFilter = onlyScreenshot || onlyNotifiable || buildFilter !== "all";
   const showDetailOnly = props.compact && selectedId !== null;
   const showListOnly = props.compact && selectedId === null;
 
-  const isSelectedOlderBuild =
-    selectedReport !== null &&
-    ((latestCloudflareVersion !== null &&
-      selectedReport.cloudflareVersion !== null &&
-      selectedReport.cloudflareVersion !== latestCloudflareVersion) ||
-      (latestClientBuild !== null &&
-        selectedReport.clientBuild !== null &&
-        selectedReport.clientBuild !== latestClientBuild));
+  const isSelectedOlderBuild = selectedReport !== null && isOlderBuildReport(selectedReport);
 
   const listPane = (
     <div
@@ -854,43 +963,200 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
           </Button>
         </form>
 
-        {visibleCheckedCount > 0 ? (
-          <div className="flex flex-wrap items-center gap-1 rounded-md border border-border/70 bg-muted/40 px-2 py-1.5">
-            <span className="mr-1 text-2xs font-medium text-foreground tabular-nums">
-              {gt`${visibleCheckedCount} selected`}
+        <div className="flex flex-wrap items-center gap-1">
+          <Button
+            size="xs"
+            variant={onlyScreenshot ? "secondary" : "ghost-muted"}
+            onClick={() => setOnlyScreenshot((value) => !value)}
+          >
+            <ImageIcon />
+            <span>
+              <T>Screenshot</T>
             </span>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={bulkBusy}
-              onClick={() => void handleBulkStatus("in_progress")}
-            >
-              <T>In progress</T>
-            </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={bulkBusy}
-              onClick={() => void handleBulkStatus("done")}
-            >
-              <T>Done</T>
-            </Button>
+          </Button>
+          <Button
+            size="xs"
+            variant={buildFilter === "latest" ? "secondary" : "ghost-muted"}
+            onClick={() => setBuildFilter((value) => (value === "latest" ? "all" : "latest"))}
+          >
+            <T>Latest build</T>
+          </Button>
+          <Button
+            size="xs"
+            variant={buildFilter === "older" ? "secondary" : "ghost-muted"}
+            onClick={() => setBuildFilter((value) => (value === "older" ? "all" : "older"))}
+          >
+            <T>Older build</T>
+          </Button>
+          <Button
+            size="xs"
+            variant={onlyNotifiable ? "secondary" : "ghost-muted"}
+            onClick={() => setOnlyNotifiable((value) => !value)}
+          >
+            <T>Can notify</T>
+          </Button>
+          {filteredReports.length > 0 ? (
             <Button
               size="xs"
               variant="ghost-muted"
-              disabled={bulkBusy}
-              onClick={() => void handleBulkStatus("dismissed")}
+              onClick={() => {
+                if (allVisibleChecked) {
+                  setCheckedIds([]);
+                } else {
+                  setCheckedIds(filteredReports.map((report) => report.id));
+                }
+              }}
             >
-              <T>Dismiss</T>
+              {allVisibleChecked ? <T>Unselect all</T> : <T>Select page</T>}
             </Button>
+          ) : null}
+          {statusFilter === "in_progress" && filteredReports.length > 0 ? (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                setCheckedIds(filteredReports.map((report) => report.id));
+                setBulkResolution("fixed");
+                setBulkNotify(true);
+                setBulkReplyOpen(true);
+              }}
+            >
+              <T>Ship & notify all</T>
+            </Button>
+          ) : null}
+          {hasQuickFilter ? (
             <Button
               size="xs"
               variant="ghost-muted"
-              disabled={bulkBusy}
-              onClick={() => setCheckedIds([])}
+              onClick={() => {
+                setOnlyScreenshot(false);
+                setOnlyNotifiable(false);
+                setBuildFilter("all");
+              }}
             >
-              <T>Clear</T>
+              <T>Reset</T>
             </Button>
+          ) : null}
+        </div>
+
+        {visibleCheckedCount > 0 ? (
+          <div className="space-y-2 rounded-md border border-border/70 bg-muted/40 p-2">
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="mr-1 text-2xs font-medium text-foreground tabular-nums">
+                {gt`${visibleCheckedCount} selected`}
+              </span>
+              <Button
+                size="xs"
+                variant="default"
+                disabled={bulkBusy || launchingThread}
+                onClick={() => void handleFixInThread(visibleCheckedReports)}
+              >
+                {launchingThread ? <Spinner /> : <MessageSquarePlusIcon />}
+                <span>{gt`Fix ${visibleCheckedCount} in thread`}</span>
+              </Button>
+              <Button
+                size="xs"
+                variant={bulkReplyOpen ? "secondary" : "outline"}
+                disabled={bulkBusy}
+                onClick={() => setBulkReplyOpen((open) => !open)}
+              >
+                <SendIcon />
+                <span>
+                  <T>Reply & resolve</T>
+                </span>
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={bulkBusy}
+                onClick={() => void handleBulkStatus("in_progress")}
+              >
+                <T>In progress</T>
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={bulkBusy}
+                onClick={() => void handleBulkStatus("done")}
+              >
+                <T>Done</T>
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                disabled={bulkBusy}
+                onClick={() => void handleBulkStatus("dismissed")}
+              >
+                <T>Dismiss</T>
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                disabled={bulkBusy}
+                onClick={() => {
+                  setCheckedIds([]);
+                  setBulkReplyOpen(false);
+                }}
+              >
+                <T>Clear</T>
+              </Button>
+            </div>
+
+            {bulkReplyOpen ? (
+              <form
+                onSubmit={(event) => void handleBulkReplyResolve(event)}
+                className="space-y-2 border-t border-border/70 pt-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {QUICK_REPLIES.map((template) => (
+                      <Button
+                        key={template.id}
+                        size="xs"
+                        variant="ghost-muted"
+                        onClick={() => {
+                          setBulkResolution(template.resolution);
+                          setBulkReplyText(messages(template.text));
+                        }}
+                      >
+                        {messages(template.label)}
+                      </Button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-2xs text-muted-foreground">
+                      <T>Notify</T>
+                    </span>
+                    <Switch size="sm" checked={bulkNotify} onCheckedChange={setBulkNotify} />
+                  </div>
+                </div>
+                {bulkNotify ? (
+                  <Textarea
+                    size="sm"
+                    rows={2}
+                    value={bulkReplyText}
+                    onChange={(event) => setBulkReplyText(event.target.value)}
+                    placeholder={gt`Reply sent to all selected notifiable players`}
+                  />
+                ) : null}
+                <div className="flex justify-end gap-1.5">
+                  <Button
+                    size="xs"
+                    variant="ghost-muted"
+                    disabled={bulkBusy}
+                    onClick={() => setBulkReplyOpen(false)}
+                  >
+                    <T>Cancel</T>
+                  </Button>
+                  <Button type="submit" size="xs" variant="default" disabled={bulkBusy}>
+                    {bulkBusy ? <Spinner /> : <SendIcon />}
+                    <span>
+                      {bulkNotify ? <T>Resolve & notify selected</T> : <T>Resolve selected</T>}
+                    </span>
+                  </Button>
+                </div>
+              </form>
+            ) : null}
           </div>
         ) : null}
 
@@ -904,22 +1170,16 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
           <div className="flex justify-center p-10">
             <Spinner />
           </div>
-        ) : reports.length === 0 ? (
+        ) : filteredReports.length === 0 ? (
           <div className="p-8 text-center text-xs text-muted-foreground">
             <T>No feedback reports match these filters.</T>
           </div>
         ) : (
           <div className="divide-y divide-border/70">
-            {reports.map((report) => {
+            {filteredReports.map((report) => {
               const active = report.id === activeSelectedId;
               const checked = checkedIds.includes(report.id);
-              const isOlder =
-                (latestCloudflareVersion !== null &&
-                  report.cloudflareVersion !== null &&
-                  report.cloudflareVersion !== latestCloudflareVersion) ||
-                (latestClientBuild !== null &&
-                  report.clientBuild !== null &&
-                  report.clientBuild !== latestClientBuild);
+              const isOlder = isOlderBuildReport(report);
               return (
                 <div
                   key={report.id}
@@ -1075,7 +1335,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                   size="xs"
                   variant="default"
                   disabled={launchingThread}
-                  onClick={() => void handleFixInThread(selectedReport)}
+                  onClick={() => void handleFixInThread([selectedReport])}
                 >
                   {launchingThread ? <Spinner /> : <MessageSquarePlusIcon />}
                   <span>

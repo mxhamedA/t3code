@@ -74,12 +74,15 @@ import {
   FolderIcon,
   FolderPlusIcon,
   MessageSquareDashedIcon,
+  HistoryIcon,
+  LayoutDashboardIcon,
   LinkIcon,
   MessageSquareIcon,
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
   ShieldCheckIcon,
+  UsersIcon,
   MonitorIcon,
   PinIcon,
   PinOffIcon,
@@ -91,6 +94,7 @@ import {
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
+import { requestTeamsAdminNavigation } from "./teamsAdmin/teamsAdminThreadLinks";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
@@ -1984,6 +1988,43 @@ function OpenCommandPaletteDialog(props: {
     title: gt`Open 256teams Admin & Feedback`,
     icon: <ShieldCheckIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
+      requestTeamsAdminNavigation({ tab: "feedback" });
+      await navigate({ to: "/pull-requests", search: { involvement: "all", state: "open" } });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:teams256-players",
+    searchTerms: ["256teams", "players", "accounts", "gems", "coins", "supporter", "ban", "cards"],
+    title: gt`256teams: Players & moderation`,
+    icon: <UsersIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      requestTeamsAdminNavigation({ tab: "players" });
+      await navigate({ to: "/pull-requests", search: { involvement: "all", state: "open" } });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:teams256-overview",
+    searchTerms: ["256teams", "overview", "stats", "metrics", "health", "push"],
+    title: gt`256teams: Overview & stats`,
+    icon: <LayoutDashboardIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      requestTeamsAdminNavigation({ tab: "overview" });
+      await navigate({ to: "/pull-requests", search: { involvement: "all", state: "open" } });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:teams256-audit",
+    searchTerms: ["256teams", "audit", "history", "changes", "log"],
+    title: gt`256teams: Audit log`,
+    icon: <HistoryIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      requestTeamsAdminNavigation({ tab: "audit" });
       await navigate({ to: "/pull-requests", search: { involvement: "all", state: "open" } });
     },
   });
