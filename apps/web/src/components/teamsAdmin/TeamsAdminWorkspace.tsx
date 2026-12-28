@@ -18,6 +18,7 @@ import { Spinner } from "~/components/ui/spinner";
 
 import { TeamsAdminAuditView } from "./TeamsAdminAuditView";
 import { TeamsAdminAuthGate } from "./TeamsAdminAuthGate";
+import { publishTeamsAdminOpenCount } from "./teamsAdminBadge";
 import {
   type DashboardOverviewResponse,
   type TeamsAdminAuthStatus,
@@ -103,7 +104,14 @@ export function TeamsAdminWorkspace(props: TeamsAdminWorkspaceProps) {
     const controller = new AbortController();
     void teamsAdminClient
       .getOverview(controller.signal)
-      .then((data) => setOverviewState({ key: overviewKey, data, error: null }))
+      .then((data) => {
+        setOverviewState({ key: overviewKey, data, error: null });
+        const open =
+          (data.feedback.new ?? 0) +
+          (data.feedback.in_progress ?? 0) +
+          (data.feedback.on_hold ?? 0);
+        publishTeamsAdminOpenCount(open);
+      })
       .catch((cause) => {
         if (controller.signal.aborted) return;
         setOverviewState((current) => ({
@@ -124,6 +132,7 @@ export function TeamsAdminWorkspace(props: TeamsAdminWorkspaceProps) {
     await teamsAdminClient.logout().catch(() => undefined);
     setSigningOut(false);
     setOverviewState({ key: "", data: null, error: null });
+    publishTeamsAdminOpenCount(null);
     setAuthState((current) => ({
       tick: authTick,
       status: {

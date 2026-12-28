@@ -2,6 +2,7 @@ import { T, useGT } from "gt-react";
 import {
   ActivityIcon,
   ArrowUpRightIcon,
+  BellIcon,
   CoinsIcon,
   CrownIcon,
   DatabaseIcon,
@@ -11,6 +12,7 @@ import {
   ShieldIcon,
   UsersIcon,
 } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -21,6 +23,8 @@ import {
   type FeedbackReport,
   formatCompactNumber,
   formatRelativeTime,
+  type PushSettingsResponse,
+  teamsAdminClient,
 } from "./teamsAdminClient";
 
 interface TeamsAdminOverviewViewProps {
@@ -64,6 +68,17 @@ function statusBadgeVariant(status: FeedbackReport["status"]) {
 
 export function TeamsAdminOverviewView(props: TeamsAdminOverviewViewProps) {
   const gt = useGT();
+  const [pushSettings, setPushSettings] = useState<PushSettingsResponse | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads owner web-push configuration badge once on mount
+  useEffect(() => {
+    const controller = new AbortController();
+    void teamsAdminClient
+      .getPushSettings(controller.signal)
+      .then((settings) => setPushSettings(settings))
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   if (props.loading && !props.overview) {
     return (
@@ -232,6 +247,14 @@ export function TeamsAdminOverviewView(props: TeamsAdminOverviewViewProps) {
                 <T>Discord webhook</T>
               </span>
             </Badge>
+            {pushSettings !== null ? (
+              <Badge variant={pushSettings.configured ? "success" : "outline"} size="sm">
+                <BellIcon />
+                <span>
+                  {pushSettings.configured ? <T>Push alerts on</T> : <T>Push alerts off</T>}
+                </span>
+              </Badge>
+            ) : null}
             <span className="text-2xs tabular-nums">{formatRelativeTime(overview.checkedAt)}</span>
           </div>
         </div>

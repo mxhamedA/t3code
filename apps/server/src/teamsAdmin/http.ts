@@ -38,6 +38,7 @@ const ALLOWED_PROXY_PATTERNS: ReadonlyArray<RegExp> = [
   /^achievements$/,
   /^username-rules$/,
   /^history$/,
+  /^card-designs\/player-[a-z0-9-]+$/i,
 ];
 
 const StoredSessionSchema = Schema.Struct({
@@ -132,9 +133,8 @@ const readStoredSession = Effect.gen(function* () {
     Effect.flatMap(decodeStoredSession),
     Effect.map((session): StoredSession | null => {
       const token = extractSessionTokenFromInput(session.token);
-      const baseUrl = normalizeTeamsAdminBaseUrl(session.baseUrl);
-      if (!token || !baseUrl) return null;
-      return { token, baseUrl, savedAt: session.savedAt };
+      if (!token) return null;
+      return { token, baseUrl: defaultBaseUrl(), savedAt: session.savedAt };
     }),
     Effect.orElseSucceed(() => null),
   );
@@ -293,12 +293,7 @@ const loginRoute = HttpRouter.add(
       const body = parseJsonRecord(bodyText);
       const identifier = typeof body?.identifier === "string" ? body.identifier.trim() : "";
       const password = typeof body?.password === "string" ? body.password : "";
-      const baseUrl = normalizeTeamsAdminBaseUrl(
-        typeof body?.baseUrl === "string" ? body.baseUrl : defaultBaseUrl(),
-      );
-      if (!baseUrl) {
-        return jsonResponse({ error: "Enter a valid https:// 256teams URL." }, 400);
-      }
+      const baseUrl = defaultBaseUrl();
       if (!identifier || !password) {
         return jsonResponse({ error: "Enter your owner username or email and password." }, 400);
       }
@@ -354,12 +349,7 @@ const sessionTokenRoute = HttpRouter.add(
       const body = parseJsonRecord(bodyText);
       const rawToken = typeof body?.token === "string" ? body.token : "";
       const token = extractSessionTokenFromInput(rawToken);
-      const baseUrl = normalizeTeamsAdminBaseUrl(
-        typeof body?.baseUrl === "string" ? body.baseUrl : defaultBaseUrl(),
-      );
-      if (!baseUrl) {
-        return jsonResponse({ error: "Enter a valid https:// 256teams URL." }, 400);
-      }
+      const baseUrl = defaultBaseUrl();
       if (!token) {
         return jsonResponse(
           {

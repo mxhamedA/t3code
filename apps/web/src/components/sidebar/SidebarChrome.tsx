@@ -45,6 +45,7 @@ import {
 } from "../ui/sidebar";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
+import { useTeamsAdminOpenCount } from "../teamsAdmin/teamsAdminBadge";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
@@ -252,6 +253,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   });
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   const isWrappedUnopened = useWrappedUnopened();
+  const teamsAdminOpenCount = useTeamsAdminOpenCount();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
   const closeMobileSidebar = () => {
@@ -322,8 +324,24 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             onClick={handleSettingsClick}
           />
           <SidebarUtilityItem
-            icon={<ShieldCheckIcon />}
-            label={gt`256teams Admin`}
+            icon={
+              <>
+                <ShieldCheckIcon />
+                {teamsAdminOpenCount > 0 ? (
+                  <span
+                    aria-hidden
+                    className="absolute right-0.5 top-0.5 flex min-w-3.5 items-center justify-center rounded-full bg-info px-1 text-3xs leading-none font-semibold text-white ring-2 ring-sidebar tabular-nums"
+                  >
+                    {teamsAdminOpenCount > 99 ? "99+" : teamsAdminOpenCount}
+                  </span>
+                ) : null}
+              </>
+            }
+            label={
+              teamsAdminOpenCount > 0
+                ? gt`256teams Admin (${teamsAdminOpenCount} open)`
+                : gt`256teams Admin`
+            }
             onClick={handleTeamsAdminClick}
           />
           {issuesSupported && !hiddenEntries.includes("issues") ? (

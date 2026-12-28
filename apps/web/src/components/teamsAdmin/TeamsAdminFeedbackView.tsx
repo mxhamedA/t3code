@@ -1,18 +1,30 @@
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  findPromptLinkProjects,
+  promptLinkSourceControl,
+} from "@t3tools/client-runtime/prompt-links";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
+  CheckSquareIcon,
   ExternalLinkIcon,
+  GiftIcon,
   HistoryIcon,
   ImageIcon,
   MessageSquarePlusIcon,
   RefreshCwIcon,
   SearchIcon,
   SendIcon,
+  SquareIcon,
   UserIcon,
 } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useEffectEvent, useState } from "react";
 
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
+import { randomUUID } from "~/lib/utils";
+import { useProjects } from "~/state/entities";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogPopup } from "~/components/ui/dialog";
@@ -27,6 +39,7 @@ import {
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
+import { toastManager } from "~/components/ui/toast";
 
 import {
   type FeedbackFilterStatus,
@@ -34,6 +47,7 @@ import {
   type FeedbackReport,
   type FeedbackResolutionType,
   type FeedbackStatus,
+  formatCompactNumber,
   formatRelativeTime,
   formatShortDateTime,
   newCommandId,
@@ -74,7 +88,38 @@ const STATUS_LABELS = {
   dismissed: msg("Dismissed"),
 } as const;
 
+const QUICK_REPLIES = [
+  {
+    id: "fixed",
+    label: msg("Fixed live"),
+    resolution: "fixed" as const,
+    text: msg(
+      "Thanks for reporting. This is fixed in the latest update. Refresh 256teams to grab it.",
+    ),
+  },
+  {
+    id: "added",
+    label: msg("Added"),
+    resolution: "added" as const,
+    text: msg("Great suggestion. We added this to 256teams in the latest update."),
+  },
+  {
+    id: "answered",
+    label: msg("Answered"),
+    resolution: "answered" as const,
+    text: msg("Thanks for reaching out. Let us know if you run into anything else."),
+  },
+  {
+    id: "compensated",
+    label: msg("Compensated"),
+    resolution: "answered" as const,
+    text: msg("Thanks for reporting this. We added a reward to your account."),
+  },
+] as const;
+
 const DEFAULT_256TEAMS_REPO = "mxhamedA/world-256-knockout";
+const DEFAULT_256TEAMS_REPO_URL = `https://github.com/${DEFAULT_256TEAMS_REPO}`;
+const REWARD_AMOUNT_PRESETS = [100, 500, 1000, 5000] as const;
 
 function statusVariant(status: FeedbackStatus) {
   switch (status) {
@@ -128,6 +173,26 @@ function buildFixInThreadPrompt(report: FeedbackReport): string {
     lines.push("", "Internal note:", report.internalNote.trim());
   }
   return lines.join("\n");
+}
+
+function extensionForImageMime(mimeType: string): string {
+  const clean = mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (clean === "image/jpeg" || clean === "image/jpg") return "jpg";
+  if (clean === "image/webp") return "webp";
+  if (clean === "image/gif") return "gif";
+  return "png";
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable ||
+    target.closest('[contenteditable="true"]') !== null
+  );
 }
 
 interface ScreenshotState {
@@ -222,6 +287,141 @@ function FeedbackScreenshotPreview({ reportId }: { readonly reportId: string }) 
   );
 }
 
+interface RewardReporterDrawerProps {
+  readonly accountId: string;
+  readonly submitter: string;
+  readonly reportId: string;
+  readonly onRewarded: (summary: string) => void;
+  readonly onClose: () => void;
+}
+
+function RewardReporterDrawer(props: RewardReporterDrawerProps) {
+  const gt = useGT();
+  const [kind, setKind] = useState<"coins" | "gems" | "supporter30">("gems");
+  const [amountInput, setAmountInput] = useState("500");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSendReward(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const { account } = await teamsAdminClient.getAccount(props.accountId);
+      const reason = `Feedback reward for report ${props.reportId}`;
+      if (kind === "supporter30") {
+        await teamsAdminClient.adjustMembership(props.accountId, {
+          operation: "grant",
+          plan: "plus",
+          duration: "30",
+          expectedVersion: account.membershipGrant?.version ?? 0,
+          commandId: newCommandId(),
+          reason,
+        });
+        props.onRewarded(gt`Granted 30 days of 256 Supporter to ${props.submitter}.`);
+      } else {
+        const delta = Number.parseInt(amountInput.trim(), 10);
+        if (!Number.isSafeInteger(delta) || delta <= 0) {
+          setError(gt`Enter a positive whole number.`);
+          setBusy(false);
+          return;
+        }
+        await teamsAdminClient.adjustBalance(props.accountId, {
+          currency: kind,
+          delta,
+          expectedBalance: kind === "gems" ? account.gems : account.coins,
+          expectedVersion: kind === "gems" ? account.gemVersion : null,
+          commandId: newCommandId(),
+          reason,
+        });
+        props.onRewarded(gt`Added +${formatCompactNumber(delta)} ${kind} to ${props.submitter}.`);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : gt`Could not send reward.`);
+    }
+    setBusy(false);
+  }
+
+  return (
+    <form
+      onSubmit={(event) => void handleSendReward(event)}
+      className="space-y-2.5 rounded-lg border border-border bg-card p-3.5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+          <GiftIcon className="size-3.5 text-muted-foreground" />
+          <span>{gt`Reward ${props.submitter}`}</span>
+        </div>
+        <Button size="xs" variant="ghost-muted" onClick={props.onClose}>
+          <T>Close</T>
+        </Button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button
+          size="xs"
+          variant={kind === "gems" ? "secondary" : "ghost-muted"}
+          onClick={() => setKind("gems")}
+        >
+          <T>Gems</T>
+        </Button>
+        <Button
+          size="xs"
+          variant={kind === "coins" ? "secondary" : "ghost-muted"}
+          onClick={() => setKind("coins")}
+        >
+          <T>Coins</T>
+        </Button>
+        <Button
+          size="xs"
+          variant={kind === "supporter30" ? "secondary" : "ghost-muted"}
+          onClick={() => setKind("supporter30")}
+        >
+          <T>256 Supporter (30d)</T>
+        </Button>
+      </div>
+
+      {kind !== "supporter30" ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="w-28">
+            <Input
+              size="compact"
+              font="mono"
+              type="number"
+              min={1}
+              value={amountInput}
+              onChange={(event) => setAmountInput(event.target.value)}
+              disabled={busy}
+            />
+          </div>
+          {REWARD_AMOUNT_PRESETS.map((preset) => (
+            <Button
+              key={preset}
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setAmountInput(String(preset))}
+            >
+              +{formatCompactNumber(preset)}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+
+      {error ? <p className="text-xs text-destructive-foreground">{error}</p> : null}
+
+      <div className="flex justify-end">
+        <Button type="submit" size="xs" variant="default" disabled={busy}>
+          {busy ? <Spinner /> : <GiftIcon />}
+          <span>
+            <T>Send reward</T>
+          </span>
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 interface FeedbackListFetchState {
   readonly key: string;
   readonly reports: ReadonlyArray<FeedbackReport>;
@@ -240,6 +440,8 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const projects = useProjects();
+  const handleNewThread = useNewThreadHandler();
 
   const [statusFilter, setStatusFilter] = useState<FeedbackFilterStatus>("open");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
@@ -264,6 +466,12 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     setConsumedInitialId(props.initialReportId);
     setSelectedId(props.initialReportId);
   }
+
+  const [checkedIds, setCheckedIds] = useState<ReadonlyArray<string>>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkNotice, setBulkNotice] = useState<string | null>(null);
+  const [launchingThread, setLaunchingThread] = useState(false);
+  const [rewardDrawerOpen, setRewardDrawerOpen] = useState(false);
 
   const [detailState, setDetailState] = useState<FeedbackDetailFetchState>({
     key: "",
@@ -334,6 +542,21 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
   const activeSelectedId = selectedId ?? (!props.compact ? (reports[0]?.id ?? null) : null);
   const detailKey = activeSelectedId ? `${activeSelectedId}\0${refreshTick}` : null;
 
+  // Determine the newest build/deploy version seen in this inbox so older cached reports stand out.
+  let newestBuildTimestamp = 0;
+  let latestClientBuild: string | null = null;
+  let latestCloudflareVersion: string | null = null;
+  for (const report of reports) {
+    if (
+      report.createdAt >= newestBuildTimestamp &&
+      (report.clientBuild || report.cloudflareVersion)
+    ) {
+      newestBuildTimestamp = report.createdAt;
+      if (report.clientBuild) latestClientBuild = report.clientBuild;
+      if (report.cloudflareVersion) latestCloudflareVersion = report.cloudflareVersion;
+    }
+  }
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches selected report detail and refreshes editor fields
   useEffect(() => {
     if (!activeSelectedId || !detailKey) return;
@@ -351,6 +574,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
         setEditReason("");
         setSaveNotice(null);
         setSaveError(null);
+        setRewardDrawerOpen(false);
       })
       .catch((cause) => {
         if (controller.signal.aborted) return;
@@ -368,10 +592,138 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     activeSelectedId && detailState.report?.id === activeSelectedId ? detailState.report : null;
   const detailError = activeSelectedId && detailState.key === detailKey ? detailState.error : null;
 
+  async function handleFixInThread(report: FeedbackReport) {
+    const prompt = buildFixInThreadPrompt(report);
+    const repo = promptLinkSourceControl.repository(DEFAULT_256TEAMS_REPO_URL);
+    const matchingProject = repo ? (findPromptLinkProjects(projects, repo)[0] ?? null) : null;
+
+    if (!matchingProject) {
+      const params = new URLSearchParams({ prompt, repo: DEFAULT_256TEAMS_REPO });
+      void navigate({ href: `/new?${params.toString()}` });
+      return;
+    }
+
+    setLaunchingThread(true);
+    let attachedScreenshot = false;
+    const opened = await handleNewThread(
+      scopeProjectRef(matchingProject.environmentId, matchingProject.id),
+    ).catch(() => null);
+    if (!opened) {
+      setLaunchingThread(false);
+      const params = new URLSearchParams({ prompt, repo: DEFAULT_256TEAMS_REPO });
+      void navigate({ href: `/new?${params.toString()}` });
+      return;
+    }
+
+    const draftStore = useComposerDraftStore.getState();
+    draftStore.setPrompt(opened.draftId, prompt);
+
+    if (report.hasScreenshot) {
+      try {
+        const blob = await teamsAdminClient.fetchFeedbackScreenshotBlob(report.id);
+        const mimeType = blob.type || "image/png";
+        const ext = extensionForImageMime(mimeType);
+        const fileName = `feedback-${report.id.slice(0, 8)}.${ext}`;
+        const file = new File([blob], fileName, { type: mimeType });
+        const previewUrl = URL.createObjectURL(file);
+        attachedScreenshot = draftStore.addImage(opened.draftId, {
+          type: "image",
+          id: randomUUID(),
+          name: fileName,
+          mimeType,
+          sizeBytes: file.size,
+          previewUrl,
+          file,
+        });
+      } catch {
+        attachedScreenshot = false;
+      }
+    }
+
+    setLaunchingThread(false);
+    toastManager.add({
+      type: "info",
+      title: gt`Feedback draft ready`,
+      description: attachedScreenshot
+        ? gt`Prompt and player screenshot attached to your 256teams thread.`
+        : gt`Feedback report prompt loaded into your 256teams thread.`,
+    });
+  }
+
+  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (isEditableElement(event.target)) return;
+    if (reports.length === 0) return;
+    const key = event.key.toLowerCase();
+    if (key === "j" || key === "k") {
+      event.preventDefault();
+      const index = reports.findIndex((item) => item.id === activeSelectedId);
+      const nextIndex =
+        key === "j"
+          ? index < 0
+            ? 0
+            : Math.min(reports.length - 1, index + 1)
+          : index <= 0
+            ? 0
+            : index - 1;
+      const target = reports[nextIndex];
+      if (target) setSelectedId(target.id);
+    } else if (key === "f" && selectedReport && !launchingThread) {
+      event.preventDefault();
+      void handleFixInThread(selectedReport);
+    }
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds J/K/F keyboard triage shortcuts while inbox is mounted
+  useEffect(() => {
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setPage(1);
     setAppliedSearch(searchInput.trim());
+  }
+
+  function toggleChecked(reportId: string) {
+    setCheckedIds((current) =>
+      current.includes(reportId) ? current.filter((id) => id !== reportId) : [...current, reportId],
+    );
+  }
+
+  async function handleBulkStatus(targetStatus: "in_progress" | "done" | "dismissed") {
+    const targets = reports.filter((report) => checkedIds.includes(report.id));
+    if (targets.length === 0) return;
+    setBulkBusy(true);
+    setBulkNotice(null);
+    let updatedCount = 0;
+    let failedCount = 0;
+    for (const report of targets) {
+      try {
+        await teamsAdminClient.updateFeedback(report.id, {
+          status: targetStatus,
+          priority: report.priority,
+          internalNote: report.internalNote,
+          notify: false,
+          version: report.version,
+          commandId: newCommandId(),
+          reason: `Bulk feedback update to ${targetStatus}`,
+        });
+        updatedCount += 1;
+      } catch {
+        failedCount += 1;
+      }
+    }
+    setBulkBusy(false);
+    setCheckedIds([]);
+    setBulkNotice(
+      failedCount > 0
+        ? gt`Updated ${updatedCount} reports (${failedCount} skipped or conflicted).`
+        : gt`Updated ${updatedCount} reports to ${targetStatus.replace("_", " ")}.`,
+    );
+    props.onMutated();
+    setRefreshTick((tick) => tick + 1);
   }
 
   async function handleSaveReport(event: FormEvent<HTMLFormElement>) {
@@ -419,16 +771,18 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     setSaving(false);
   }
 
-  function handleFixInThread(report: FeedbackReport) {
-    const params = new URLSearchParams({
-      prompt: buildFixInThreadPrompt(report),
-      repo: DEFAULT_256TEAMS_REPO,
-    });
-    void navigate({ href: `/new?${params.toString()}` });
-  }
-
+  const visibleCheckedCount = reports.filter((report) => checkedIds.includes(report.id)).length;
   const showDetailOnly = props.compact && selectedId !== null;
   const showListOnly = props.compact && selectedId === null;
+
+  const isSelectedOlderBuild =
+    selectedReport !== null &&
+    ((latestCloudflareVersion !== null &&
+      selectedReport.cloudflareVersion !== null &&
+      selectedReport.cloudflareVersion !== latestCloudflareVersion) ||
+      (latestClientBuild !== null &&
+        selectedReport.clientBuild !== null &&
+        selectedReport.clientBuild !== latestClientBuild));
 
   const listPane = (
     <div
@@ -447,6 +801,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
               variant={statusFilter === filter.value ? "secondary" : "ghost-muted"}
               onClick={() => {
                 setStatusFilter(filter.value);
+                setCheckedIds([]);
                 setPage(1);
               }}
             >
@@ -469,6 +824,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
               value={categoryFilter}
               onValueChange={(value) => {
                 setCategoryFilter(value ?? "all");
+                setCheckedIds([]);
                 setPage(1);
               }}
             >
@@ -497,6 +853,48 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
             <RefreshCwIcon />
           </Button>
         </form>
+
+        {visibleCheckedCount > 0 ? (
+          <div className="flex flex-wrap items-center gap-1 rounded-md border border-border/70 bg-muted/40 px-2 py-1.5">
+            <span className="mr-1 text-2xs font-medium text-foreground tabular-nums">
+              {gt`${visibleCheckedCount} selected`}
+            </span>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={bulkBusy}
+              onClick={() => void handleBulkStatus("in_progress")}
+            >
+              <T>In progress</T>
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={bulkBusy}
+              onClick={() => void handleBulkStatus("done")}
+            >
+              <T>Done</T>
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={bulkBusy}
+              onClick={() => void handleBulkStatus("dismissed")}
+            >
+              <T>Dismiss</T>
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={bulkBusy}
+              onClick={() => setCheckedIds([])}
+            >
+              <T>Clear</T>
+            </Button>
+          </div>
+        ) : null}
+
+        {bulkNotice ? <p className="text-2xs text-success-foreground">{bulkNotice}</p> : null}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -514,46 +912,76 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
           <div className="divide-y divide-border/70">
             {reports.map((report) => {
               const active = report.id === activeSelectedId;
+              const checked = checkedIds.includes(report.id);
+              const isOlder =
+                (latestCloudflareVersion !== null &&
+                  report.cloudflareVersion !== null &&
+                  report.cloudflareVersion !== latestCloudflareVersion) ||
+                (latestClientBuild !== null &&
+                  report.clientBuild !== null &&
+                  report.clientBuild !== latestClientBuild);
               return (
-                <button
+                <div
                   key={report.id}
-                  type="button"
-                  onClick={() => setSelectedId(report.id)}
                   className={
                     active
-                      ? "flex w-full flex-col gap-1 bg-accent/60 px-3 py-2.5 text-left"
-                      : "flex w-full flex-col gap-1 px-3 py-2.5 text-left transition-colors hover:bg-accent/35"
+                      ? "flex items-start gap-2 bg-accent/60 px-2.5 py-2.5"
+                      : "flex items-start gap-2 px-2.5 py-2.5 transition-colors hover:bg-accent/35"
                   }
                 >
-                  <div className="flex items-center gap-1.5">
-                    <Badge variant={statusVariant(report.status)} size="sm">
-                      {messages(STATUS_LABELS[report.status])}
-                    </Badge>
-                    <Badge variant={priorityVariant(report.priority)} size="sm">
-                      {report.priority}
-                    </Badge>
-                    <Badge variant="outline" size="sm">
-                      {report.category}
-                    </Badge>
-                    {report.hasScreenshot ? (
-                      <ImageIcon className="size-3 shrink-0 text-muted-foreground" />
-                    ) : null}
-                    <span className="ml-auto shrink-0 text-2xs text-muted-foreground tabular-nums">
-                      {formatRelativeTime(report.createdAt)}
-                    </span>
-                  </div>
-                  <div className="truncate text-xs font-medium text-foreground">
-                    {report.submitter}
-                    {report.path ? (
-                      <span className="ml-1.5 font-mono text-2xs font-normal text-muted-foreground">
-                        {report.path}
+                  <button
+                    type="button"
+                    aria-label={gt`Select report`}
+                    aria-pressed={checked}
+                    onClick={() => toggleChecked(report.id)}
+                    className="mt-0.5 shrink-0 text-muted-foreground hover:text-foreground"
+                  >
+                    {checked ? (
+                      <CheckSquareIcon className="size-3.5 text-foreground" />
+                    ) : (
+                      <SquareIcon className="size-3.5 opacity-60" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedId(report.id)}
+                    className="flex min-w-0 flex-1 flex-col gap-1 text-left"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <Badge variant={statusVariant(report.status)} size="sm">
+                        {messages(STATUS_LABELS[report.status])}
+                      </Badge>
+                      <Badge variant={priorityVariant(report.priority)} size="sm">
+                        {report.priority}
+                      </Badge>
+                      <Badge variant="outline" size="sm">
+                        {report.category}
+                      </Badge>
+                      {isOlder ? (
+                        <Badge variant="warning" size="sm">
+                          <T>Older</T>
+                        </Badge>
+                      ) : null}
+                      {report.hasScreenshot ? (
+                        <ImageIcon className="size-3 shrink-0 text-muted-foreground" />
+                      ) : null}
+                      <span className="ml-auto shrink-0 text-2xs text-muted-foreground tabular-nums">
+                        {formatRelativeTime(report.createdAt)}
                       </span>
-                    ) : null}
-                  </div>
-                  <p className="line-clamp-2 text-xs leading-snug text-muted-foreground">
-                    {report.message}
-                  </p>
-                </button>
+                    </div>
+                    <div className="truncate text-xs font-medium text-foreground">
+                      {report.submitter}
+                      {report.path ? (
+                        <span className="ml-1.5 font-mono text-2xs font-normal text-muted-foreground">
+                          {report.path}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="line-clamp-2 text-xs leading-snug text-muted-foreground">
+                      {report.message}
+                    </p>
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -561,7 +989,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
       </div>
 
       <div className="flex items-center justify-between border-t border-border/70 px-3 py-2 text-xs text-muted-foreground">
-        <span className="tabular-nums">{gt`${total} total · page ${page}`}</span>
+        <span className="tabular-nums">{gt`${total} total · p.${page} · J/K nav · F fix`}</span>
         <div className="flex items-center gap-1">
           <Button
             size="xs"
@@ -620,6 +1048,15 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                     {selectedReport.priority}
                   </Badge>
                   <Badge variant="outline">{selectedReport.category}</Badge>
+                  {isSelectedOlderBuild ? (
+                    <Badge variant="warning" size="sm">
+                      <T>Older build</T>
+                    </Badge>
+                  ) : selectedReport.cloudflareVersion || selectedReport.clientBuild ? (
+                    <Badge variant="success" size="sm">
+                      <T>Latest build</T>
+                    </Badge>
+                  ) : null}
                   <span className="font-mono text-2xs text-muted-foreground">
                     v{selectedReport.version}
                   </span>
@@ -637,24 +1074,37 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                 <Button
                   size="xs"
                   variant="default"
-                  onClick={() => handleFixInThread(selectedReport)}
+                  disabled={launchingThread}
+                  onClick={() => void handleFixInThread(selectedReport)}
                 >
-                  <MessageSquarePlusIcon />
+                  {launchingThread ? <Spinner /> : <MessageSquarePlusIcon />}
                   <span>
                     <T>Fix in thread</T>
                   </span>
                 </Button>
                 {selectedReport.accountId ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => props.onOpenPlayer(selectedReport.accountId!)}
-                  >
-                    <UserIcon />
-                    <span>
-                      <T>Player</T>
-                    </span>
-                  </Button>
+                  <>
+                    <Button
+                      size="xs"
+                      variant={rewardDrawerOpen ? "secondary" : "outline"}
+                      onClick={() => setRewardDrawerOpen((open) => !open)}
+                    >
+                      <GiftIcon />
+                      <span>
+                        <T>Reward</T>
+                      </span>
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => props.onOpenPlayer(selectedReport.accountId!)}
+                    >
+                      <UserIcon />
+                      <span>
+                        <T>Player</T>
+                      </span>
+                    </Button>
+                  </>
                 ) : null}
                 <Button
                   size="xs"
@@ -668,6 +1118,28 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                 </Button>
               </div>
             </div>
+
+            {rewardDrawerOpen && selectedReport.accountId ? (
+              <RewardReporterDrawer
+                accountId={selectedReport.accountId}
+                submitter={selectedReport.submitter}
+                reportId={selectedReport.id}
+                onClose={() => setRewardDrawerOpen(false)}
+                onRewarded={(summary) => {
+                  setRewardDrawerOpen(false);
+                  setSaveNotice(summary);
+                  if (selectedReport.canNotify && editMessage.trim().length === 0) {
+                    setEditStatus("done");
+                    setEditNotify(true);
+                    setEditResolution("answered");
+                    setEditMessage(
+                      gt`Thanks for reporting this. We added a reward to your account.`,
+                    );
+                  }
+                  props.onMutated();
+                }}
+              />
+            ) : null}
 
             <div className="rounded-lg border border-border bg-card p-3.5">
               <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
@@ -723,8 +1195,29 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
               onSubmit={(event) => void handleSaveReport(event)}
               className="space-y-3 rounded-lg border border-border bg-card p-3.5"
             >
-              <div className="text-xs font-medium text-foreground">
-                <T>Triage & reply</T>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-foreground">
+                  <T>Triage & reply</T>
+                </span>
+                {selectedReport.canNotify ? (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {QUICK_REPLIES.map((template) => (
+                      <Button
+                        key={template.id}
+                        size="xs"
+                        variant="ghost-muted"
+                        onClick={() => {
+                          setEditStatus("done");
+                          setEditNotify(true);
+                          setEditResolution(template.resolution);
+                          setEditMessage(messages(template.text));
+                        }}
+                      >
+                        {messages(template.label)}
+                      </Button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">

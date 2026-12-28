@@ -283,6 +283,11 @@ export interface AuditHistoryEntry {
   readonly actor: string;
 }
 
+export interface PushSettingsResponse {
+  readonly configured: boolean;
+  readonly publicKey: string | null;
+}
+
 export interface AuditHistoryResponse {
   readonly page: number;
   readonly hasMore: boolean;
@@ -308,6 +313,7 @@ function isSameOriginBrowserPrimary(): boolean {
 }
 
 const LOCAL_BRIDGE_ORIGIN = "http://127.0.0.1:25680";
+const LOCAL_BRIDGE_TOKEN = import.meta.env.VITE_TEAMS256_BRIDGE_TOKEN?.trim() ?? "";
 let useLocalBridge = false;
 
 function buildBridgeUrl(pathname: string, searchParams?: Record<string, string>): string {
@@ -322,6 +328,9 @@ async function fetchLocalBridge(pathname: string, options?: RequestOptions): Pro
   const headers = new Headers();
   if (options?.body !== undefined) {
     headers.set("Content-Type", "application/json");
+  }
+  if (LOCAL_BRIDGE_TOKEN.length > 0) {
+    headers.set("X-Teams256-Bridge-Token", LOCAL_BRIDGE_TOKEN);
   }
   try {
     return await fetch(buildBridgeUrl(pathname, options?.searchParams), {
@@ -470,6 +479,9 @@ export const teamsAdminClient = {
 
   getOverview: (signal?: AbortSignal) =>
     requestJson<DashboardOverviewResponse>("/api/256teams-admin/proxy/overview", { signal }),
+
+  getPushSettings: (signal?: AbortSignal) =>
+    requestJson<PushSettingsResponse>("/api/256teams-admin/proxy/push", { signal }),
 
   listFeedback: (
     params: {

@@ -60,9 +60,13 @@ describe("teamsAdmin http helpers", () => {
     );
     expect(validateTeamsAdminProxyPath("username-rules")).toBe("username-rules");
     expect(validateTeamsAdminProxyPath("history")).toBe("history");
+    expect(validateTeamsAdminProxyPath("card-designs/player-ronaldo-9")).toBe(
+      "card-designs/player-ronaldo-9",
+    );
 
     expect(validateTeamsAdminProxyPath("")).toBeNull();
     expect(validateTeamsAdminProxyPath("../challenge/login")).toBeNull();
+    expect(validateTeamsAdminProxyPath("card-designs/not-player")).toBeNull();
     expect(validateTeamsAdminProxyPath("feedback/not-a-uuid")).toBeNull();
     expect(validateTeamsAdminProxyPath(`accounts/${uuid}/unknown`)).toBeNull();
     expect(validateTeamsAdminProxyPath("overview?foo=bar")).toBeNull();

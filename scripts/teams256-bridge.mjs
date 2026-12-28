@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
@@ -6,11 +7,14 @@ import * as NodePath from "node:path";
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.TEAMS256_BRIDGE_PORT || 25680);
+const EXPECTED_HOST_HEADER = `${HOST}:${PORT}`;
 const DEFAULT_BASE_URL = "https://www.256teams.com";
 const SESSION_COOKIE_NAME = "__Host-world256_session";
 const SESSION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const BRIDGE_TOKEN_HEADER = "x-teams256-bridge-token";
 const STATE_DIR = process.env.TEAMS256_STATE_DIR || NodePath.join(NodeOS.homedir(), ".t3-256teams");
 const SESSION_FILE = NodePath.join(STATE_DIR, "256teams-admin-session.json");
+const BRIDGE_TOKEN_FILE = NodePath.join(STATE_DIR, "bridge-token");
 const PROXY_PREFIX = "/api/256teams-admin/proxy/";
 const MAX_BODY_BYTES = 1024 * 1024;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
@@ -33,7 +37,33 @@ const ALLOWED_PROXY_PATTERNS = [
   /^achievements$/,
   /^username-rules$/,
   /^history$/,
+  /^card-designs\/player-[a-z0-9-]+$/i,
 ];
+
+function ensureBridgeToken() {
+  NodeFS.mkdirSync(STATE_DIR, { recursive: true });
+  try {
+    const existing = NodeFS.readFileSync(BRIDGE_TOKEN_FILE, "utf8").trim();
+    if (/^[A-Za-z0-9_-]{32,128}$/.test(existing)) return existing;
+  } catch {}
+  const fresh = NodeCrypto.randomBytes(32).toString("base64url");
+  NodeFS.writeFileSync(BRIDGE_TOKEN_FILE, `${fresh}\n`, { encoding: "utf8", mode: 0o600 });
+  return fresh;
+}
+
+const BRIDGE_TOKEN = ensureBridgeToken();
+const BRIDGE_TOKEN_BUF = Buffer.from(BRIDGE_TOKEN, "utf8");
+
+function hasValidBridgeToken(headerValue) {
+  if (typeof headerValue !== "string" || headerValue.length === 0) return false;
+  const candidate = Buffer.from(headerValue.trim(), "utf8");
+  if (candidate.length !== BRIDGE_TOKEN_BUF.length) return false;
+  return NodeCrypto.timingSafeEqual(candidate, BRIDGE_TOKEN_BUF);
+}
+
+function isHostAllowed(hostHeader) {
+  return typeof hostHeader === "string" && hostHeader.trim().toLowerCase() === EXPECTED_HOST_HEADER;
+}
 
 function isOriginAllowed(originHeader, fetchSiteHeader) {
   if (typeof fetchSiteHeader === "string" && fetchSiteHeader.toLowerCase() === "cross-site") {
@@ -47,7 +77,7 @@ function corsHeaders(originHeader) {
   return {
     "Access-Control-Allow-Origin": originHeader || "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Accept",
+    "Access-Control-Allow-Headers": "Content-Type, Accept, X-Teams256-Bridge-Token",
     "Access-Control-Max-Age": "600",
     Vary: "Origin",
   };
@@ -71,7 +101,7 @@ function normalizeBaseUrl(raw) {
   return parsed.origin;
 }
 
-function defaultBaseUrl() {
+function pinnedBaseUrl() {
   return normalizeBaseUrl(process.env.TEAMS256_ADMIN_URL) ?? DEFAULT_BASE_URL;
 }
 
@@ -120,8 +150,8 @@ function readStoredSession() {
     const raw = NodeFS.readFileSync(SESSION_FILE, "utf8");
     const parsed = JSON.parse(raw);
     const token = extractTokenFromInput(parsed?.token);
-    const baseUrl = normalizeBaseUrl(parsed?.baseUrl);
-    if (!token || !baseUrl) return null;
+    const baseUrl = pinnedBaseUrl();
+    if (!token) return null;
     return { token, baseUrl };
   } catch {
     return null;
@@ -218,6 +248,12 @@ async function handleRequest(req, res) {
   const fetchSiteHeader =
     typeof req.headers["sec-fetch-site"] === "string" ? req.headers["sec-fetch-site"] : undefined;
 
+  if (!isHostAllowed(req.headers.host)) {
+    res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ error: "Invalid Host header." }));
+    return;
+  }
+
   if (!isOriginAllowed(originHeader, fetchSiteHeader)) {
     res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
     res.end(JSON.stringify({ error: "Origin not allowed." }));
@@ -237,21 +273,23 @@ async function handleRequest(req, res) {
     return;
   }
 
+  if (!hasValidBridgeToken(req.headers[BRIDGE_TOKEN_HEADER])) {
+    sendJson(res, 401, { error: "Missing or invalid local bridge token." }, originHeader);
+    return;
+  }
+
+  const baseUrl = pinnedBaseUrl();
+
   if (req.method === "GET" && url.pathname === "/api/256teams-admin/auth/status") {
     const stored = readStoredSession();
     if (!stored) {
-      sendJson(res, 200, { authenticated: false, baseUrl: defaultBaseUrl() }, originHeader);
+      sendJson(res, 200, { authenticated: false, baseUrl }, originHeader);
       return;
     }
     try {
-      const checked = await verifyOwnerSession(stored.baseUrl, stored.token);
+      const checked = await verifyOwnerSession(baseUrl, stored.token);
       if (checked.owner) {
-        sendJson(
-          res,
-          200,
-          { authenticated: true, owner: checked.owner, baseUrl: stored.baseUrl },
-          originHeader,
-        );
+        sendJson(res, 200, { authenticated: true, owner: checked.owner, baseUrl }, originHeader);
         return;
       }
       if (checked.status === 401 || checked.status === 403) {
@@ -264,7 +302,7 @@ async function handleRequest(req, res) {
           authenticated: false,
           expired: checked.status === 401 || checked.status === 403,
           error: checked.error,
-          baseUrl: stored.baseUrl,
+          baseUrl,
         },
         originHeader,
       );
@@ -274,7 +312,7 @@ async function handleRequest(req, res) {
         200,
         {
           authenticated: false,
-          baseUrl: stored.baseUrl,
+          baseUrl,
           error: "Could not reach 256teams to verify your session.",
         },
         originHeader,
@@ -287,13 +325,6 @@ async function handleRequest(req, res) {
     const body = parseJsonObject(await readRequestBody(req));
     const identifier = typeof body?.identifier === "string" ? body.identifier.trim() : "";
     const password = typeof body?.password === "string" ? body.password : "";
-    const baseUrl = normalizeBaseUrl(
-      typeof body?.baseUrl === "string" ? body.baseUrl : defaultBaseUrl(),
-    );
-    if (!baseUrl) {
-      sendJson(res, 400, { error: "Enter a valid https:// 256teams URL." }, originHeader);
-      return;
-    }
     if (!identifier || !password) {
       sendJson(
         res,
@@ -351,13 +382,6 @@ async function handleRequest(req, res) {
   if (req.method === "POST" && url.pathname === "/api/256teams-admin/auth/session") {
     const body = parseJsonObject(await readRequestBody(req));
     const token = extractTokenFromInput(typeof body?.token === "string" ? body.token : "");
-    const baseUrl = normalizeBaseUrl(
-      typeof body?.baseUrl === "string" ? body.baseUrl : defaultBaseUrl(),
-    );
-    if (!baseUrl) {
-      sendJson(res, 400, { error: "Enter a valid https:// 256teams URL." }, originHeader);
-      return;
-    }
     if (!token) {
       sendJson(
         res,
@@ -385,11 +409,11 @@ async function handleRequest(req, res) {
   if (req.method === "POST" && url.pathname === "/api/256teams-admin/auth/logout") {
     const stored = readStoredSession();
     if (stored) {
-      await fetch(`${stored.baseUrl}/api/challenge/logout`, {
+      await fetch(`${baseUrl}/api/challenge/logout`, {
         method: "POST",
         headers: {
           Cookie: `${SESSION_COOKIE_NAME}=${stored.token}`,
-          Origin: stored.baseUrl,
+          Origin: baseUrl,
         },
       }).catch(() => undefined);
     }
@@ -410,11 +434,11 @@ async function handleRequest(req, res) {
       return;
     }
     const bodyText = req.method === "POST" ? await readRequestBody(req) : undefined;
-    const upstream = await fetch(`${stored.baseUrl}/api/admin/${suffix}${url.search}`, {
+    const upstream = await fetch(`${baseUrl}/api/admin/${suffix}${url.search}`, {
       method: req.method,
       headers: {
         Cookie: `${SESSION_COOKIE_NAME}=${stored.token}`,
-        Origin: stored.baseUrl,
+        Origin: baseUrl,
         Accept: "application/json, image/*",
         ...(bodyText !== undefined ? { "Content-Type": "application/json; charset=utf-8" } : {}),
       },
