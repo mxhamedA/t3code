@@ -16,6 +16,7 @@ const STATE_DIR = process.env.TEAMS256_STATE_DIR || NodePath.join(NodeOS.homedir
 const SESSION_FILE = NodePath.join(STATE_DIR, "256teams-admin-session.json");
 const BRIDGE_TOKEN_FILE = NodePath.join(STATE_DIR, "bridge-token");
 const PROXY_PREFIX = "/api/256teams-admin/proxy/";
+const PREDICT_PREFIX = "/api/256teams-admin/predict/";
 const MAX_BODY_BYTES = 1024 * 1024;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
 
@@ -39,6 +40,20 @@ const ALLOWED_PROXY_PATTERNS = [
   /^history$/,
   /^card-designs\/player-[a-z0-9-]+$/i,
 ];
+
+const ALLOWED_PREDICT_PATTERNS = [
+  /^landing$/,
+  /^profile$/,
+  /^slates\/fixtures$/,
+  /^slates$/,
+  /^leagues\/[a-z0-9-]+$/i,
+  /^leagues\/[a-z0-9-]+\/monthly-standings$/i,
+  /^leagues\/[a-z0-9-]+\/picker-settings$/i,
+  /^leagues\/[a-z0-9-]+\/weeks\/\d+\/members\/[a-z0-9-]+\/scores$/i,
+  /^leagues\/[a-z0-9-]+\/members\/[a-z0-9-]+$/i,
+];
+
+const ALLOWED_PREDICT_DELETE_PATTERN = /^leagues\/[a-z0-9-]+\/members\/[a-z0-9-]+$/i;
 
 function ensureBridgeToken() {
   NodeFS.mkdirSync(STATE_DIR, { recursive: true });
@@ -76,7 +91,7 @@ function isOriginAllowed(originHeader, fetchSiteHeader) {
 function corsHeaders(originHeader) {
   return {
     "Access-Control-Allow-Origin": originHeader || "*",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Accept, X-Teams256-Bridge-Token",
     "Access-Control-Max-Age": "600",
     Vary: "Origin",
@@ -143,6 +158,24 @@ function validateProxyPath(rawSuffix) {
     return null;
   }
   return ALLOWED_PROXY_PATTERNS.some((pattern) => pattern.test(normalized)) ? normalized : null;
+}
+
+function validatePredictPath(rawSuffix, method) {
+  const normalized = rawSuffix.replace(/^\/+/, "");
+  if (
+    !normalized ||
+    normalized.includes("..") ||
+    normalized.includes("\\") ||
+    normalized.includes("\0") ||
+    normalized.includes("?") ||
+    normalized.includes("#")
+  ) {
+    return null;
+  }
+  if (method === "DELETE" && !ALLOWED_PREDICT_DELETE_PATTERN.test(normalized)) {
+    return null;
+  }
+  return ALLOWED_PREDICT_PATTERNS.some((pattern) => pattern.test(normalized)) ? normalized : null;
 }
 
 function readStoredSession() {
@@ -457,6 +490,49 @@ async function handleRequest(req, res) {
       res.end(bytes);
       return;
     }
+    const text = await upstream.text();
+    res.writeHead(upstream.status, {
+      ...corsHeaders(originHeader),
+      "Content-Type": contentType,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    res.end(text);
+    return;
+  }
+
+  if (
+    (req.method === "GET" ||
+      req.method === "POST" ||
+      req.method === "PUT" ||
+      req.method === "PATCH" ||
+      req.method === "DELETE") &&
+    url.pathname.startsWith(PREDICT_PREFIX)
+  ) {
+    const suffix = validatePredictPath(url.pathname.slice(PREDICT_PREFIX.length), req.method);
+    if (!suffix) {
+      sendJson(res, 404, { error: "Unknown 256teams predictor endpoint." }, originHeader);
+      return;
+    }
+    const stored = readStoredSession();
+    if (!stored) {
+      sendJson(res, 401, { error: "Sign in to 256teams Admin first." }, originHeader);
+      return;
+    }
+    const hasBody = req.method === "POST" || req.method === "PUT" || req.method === "PATCH";
+    const bodyText = hasBody ? await readRequestBody(req) : undefined;
+    const upstreamPath = suffix === "landing" ? "/api/predict" : `/api/predict/${suffix}`;
+    const upstream = await fetch(`${baseUrl}${upstreamPath}${url.search}`, {
+      method: req.method,
+      headers: {
+        Cookie: `${SESSION_COOKIE_NAME}=${stored.token}`,
+        Origin: baseUrl,
+        Accept: "application/json",
+        ...(bodyText !== undefined ? { "Content-Type": "application/json; charset=utf-8" } : {}),
+      },
+      ...(bodyText !== undefined ? { body: bodyText } : {}),
+    });
+    const contentType = upstream.headers.get("content-type") || "application/json; charset=utf-8";
     const text = await upstream.text();
     res.writeHead(upstream.status, {
       ...corsHeaders(originHeader),

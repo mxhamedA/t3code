@@ -7,6 +7,7 @@ import {
   extractSessionTokenFromSetCookie,
   normalizeTeamsAdminBaseUrl,
   validateTeamsAdminProxyPath,
+  validateTeamsPredictProxyPath,
 } from "./http.ts";
 
 const VALID_TOKEN = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklm0123";
@@ -70,5 +71,27 @@ describe("teamsAdmin http helpers", () => {
     expect(validateTeamsAdminProxyPath("feedback/not-a-uuid")).toBeNull();
     expect(validateTeamsAdminProxyPath(`accounts/${uuid}/unknown`)).toBeNull();
     expect(validateTeamsAdminProxyPath("overview?foo=bar")).toBeNull();
+  });
+
+  it("validates predictor proxy paths and blocks destructive league deletes", () => {
+    const uuid = "123e4567-e89b-12d3-a456-426614174000";
+    expect(validateTeamsPredictProxyPath("landing", "GET")).toBe("landing");
+    expect(validateTeamsPredictProxyPath("leagues/amenyah-predictor-league", "GET")).toBe(
+      "leagues/amenyah-predictor-league",
+    );
+    expect(validateTeamsPredictProxyPath("slates/fixtures", "GET")).toBe("slates/fixtures");
+    expect(validateTeamsPredictProxyPath("slates", "POST")).toBe("slates");
+    expect(
+      validateTeamsPredictProxyPath(
+        `leagues/amenyah-predictor-league/weeks/16/members/${uuid}/scores`,
+        "GET",
+      ),
+    ).toBe(`leagues/amenyah-predictor-league/weeks/16/members/${uuid}/scores`);
+    expect(
+      validateTeamsPredictProxyPath(`leagues/amenyah-predictor-league/members/${uuid}`, "DELETE"),
+    ).toBe(`leagues/amenyah-predictor-league/members/${uuid}`);
+
+    expect(validateTeamsPredictProxyPath("leagues/amenyah-predictor-league", "DELETE")).toBeNull();
+    expect(validateTeamsPredictProxyPath("../admin/overview", "GET")).toBeNull();
   });
 });

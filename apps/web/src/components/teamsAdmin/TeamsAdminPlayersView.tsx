@@ -1,8 +1,4 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import {
-  findPromptLinkProjects,
-  promptLinkSourceControl,
-} from "@t3tools/client-runtime/prompt-links";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
@@ -57,9 +53,13 @@ import {
   type PredictorStateResponse,
   teamsAdminClient,
 } from "./teamsAdminClient";
+import {
+  DEFAULT_256TEAMS_REPO,
+  find256TeamsProject,
+  resolveLaunchModelSelection,
+  useTeamsAdminLaunchProvider,
+} from "./teamsAdminLaunch";
 
-const DEFAULT_256TEAMS_REPO = "mxhamedA/world-256-knockout";
-const DEFAULT_256TEAMS_REPO_URL = `https://github.com/${DEFAULT_256TEAMS_REPO}`;
 const CARD_ARTWORK_ORIGIN = "https://www.256teams.com";
 
 interface TeamsAdminPlayersViewProps {
@@ -161,6 +161,7 @@ export function TeamsAdminPlayersView(props: TeamsAdminPlayersViewProps) {
   const navigate = useNavigate();
   const projects = useProjects();
   const handleNewThread = useNewThreadHandler();
+  const launchProvider = useTeamsAdminLaunchProvider();
   const [searchInput, setSearchInput] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
   const [segmentFilter, setSegmentFilter] = useState<PlayerSegmentFilter>("all");
@@ -307,8 +308,7 @@ export function TeamsAdminPlayersView(props: TeamsAdminPlayersViewProps) {
 
   async function handleDebugInThread(account: AdminAccountDetail) {
     const prompt = buildPlayerDebugPrompt(account);
-    const repo = promptLinkSourceControl.repository(DEFAULT_256TEAMS_REPO_URL);
-    const matchingProject = repo ? (findPromptLinkProjects(projects, repo)[0] ?? null) : null;
+    const matchingProject = find256TeamsProject(projects);
 
     if (!matchingProject) {
       const params = new URLSearchParams({ prompt, repo: DEFAULT_256TEAMS_REPO });
@@ -327,7 +327,15 @@ export function TeamsAdminPlayersView(props: TeamsAdminPlayersViewProps) {
       return;
     }
 
-    useComposerDraftStore.getState().setPrompt(opened.draftId, prompt);
+    const draftStore = useComposerDraftStore.getState();
+    draftStore.setPrompt(opened.draftId, prompt);
+    const modelSelection = resolveLaunchModelSelection(
+      matchingProject.environmentId,
+      launchProvider,
+    );
+    if (modelSelection) {
+      draftStore.setModelSelection(opened.draftId, modelSelection, { explicit: true });
+    }
     setLaunchingThread(false);
     toastManager.add({
       type: "info",

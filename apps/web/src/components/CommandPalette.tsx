@@ -82,6 +82,7 @@ import {
   RotateCcwIcon,
   SettingsIcon,
   ShieldCheckIcon,
+  TargetIcon,
   UsersIcon,
   MonitorIcon,
   PinIcon,
@@ -1989,6 +1990,27 @@ function OpenCommandPaletteDialog(props: {
     icon: <ShieldCheckIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       requestTeamsAdminNavigation({ tab: "feedback" });
+      await navigate({ to: "/pull-requests", search: { involvement: "all", state: "open" } });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:teams256-predictor",
+    searchTerms: [
+      "256teams",
+      "predictor",
+      "amenyah",
+      "league",
+      "slate",
+      "fixtures",
+      "standings",
+      "gameweek",
+    ],
+    title: gt`256teams: Amenyah Predictor ops`,
+    icon: <TargetIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      requestTeamsAdminNavigation({ tab: "predictor" });
       await navigate({ to: "/pull-requests", search: { involvement: "all", state: "open" } });
     },
   });

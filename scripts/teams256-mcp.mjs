@@ -17,14 +17,17 @@ function readBridgeToken() {
   }
 }
 
-async function bridgeGet(pathname, searchParams) {
+async function bridgeGet(pathname, searchParams, prefix = "proxy") {
   const token = readBridgeToken();
   if (!token) {
     throw new Error(
       `Bridge token not found at ${BRIDGE_TOKEN_PATH}. Start scripts/teams256-bridge-start.vbs first.`,
     );
   }
-  const url = new URL(`/api/256teams-admin/proxy/${pathname.replace(/^\/+/, "")}`, BRIDGE_ORIGIN);
+  const url = new URL(
+    `/api/256teams-admin/${prefix}/${pathname.replace(/^\/+/, "")}`,
+    BRIDGE_ORIGIN,
+  );
   if (searchParams) {
     for (const [key, value] of Object.entries(searchParams)) {
       if (value !== undefined && value !== null && String(value).trim() !== "") {
@@ -186,6 +189,44 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "teams256_predictor_league",
+    description:
+      "Read-only live Amenyah's Predictor League (or any league by slug/id) hub: fixtures, kickoff times, lock/result/scoring statuses, odds, available gameweeks, overall & gameweek standings.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        leagueId: {
+          type: "string",
+          description: "League slug or ID (default: amenyah-predictor-league).",
+        },
+        gameweek: {
+          type: "integer",
+          minimum: 1,
+          description: "Optional gameweek or UCL round ID.",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "teams256_predictor_member_week",
+    description:
+      "Read-only inspection of one league member's exact picks, scores, and points for a specific gameweek.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        leagueId: {
+          type: "string",
+          description: "League slug or ID (default: amenyah-predictor-league).",
+        },
+        gameweek: { type: "integer", minimum: 1, description: "Gameweek / round ID." },
+        memberId: { type: "string", description: "Member account UUID." },
+      },
+      required: ["gameweek", "memberId"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 async function runTool(name, args) {
@@ -233,6 +274,31 @@ async function runTool(name, args) {
         target: typeof input.target === "string" ? input.target : undefined,
         page: optionalPositiveInt(input.page) ?? 1,
       });
+    case "teams256_predictor_league": {
+      const leagueId =
+        typeof input.leagueId === "string" && /^[a-z0-9-]+$/i.test(input.leagueId.trim())
+          ? input.leagueId.trim()
+          : "amenyah-predictor-league";
+      return bridgeGet(
+        `leagues/${leagueId}`,
+        { gameweek: optionalPositiveInt(input.gameweek) },
+        "predict",
+      );
+    }
+    case "teams256_predictor_member_week": {
+      const leagueId =
+        typeof input.leagueId === "string" && /^[a-z0-9-]+$/i.test(input.leagueId.trim())
+          ? input.leagueId.trim()
+          : "amenyah-predictor-league";
+      const gameweek = optionalPositiveInt(input.gameweek);
+      if (!gameweek) throw new Error("gameweek must be a positive integer.");
+      const memberId = requireUuid(input.memberId, "memberId");
+      return bridgeGet(
+        `leagues/${leagueId}/weeks/${gameweek}/members/${memberId}/scores`,
+        undefined,
+        "predict",
+      );
+    }
     default:
       throw new Error(`Unknown tool: ${name}`);
   }

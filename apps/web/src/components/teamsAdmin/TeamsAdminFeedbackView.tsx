@@ -1,8 +1,4 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import {
-  findPromptLinkProjects,
-  promptLinkSourceControl,
-} from "@t3tools/client-runtime/prompt-links";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
@@ -13,9 +9,11 @@ import {
   HistoryIcon,
   ImageIcon,
   MessageSquarePlusIcon,
+  MonitorIcon,
   RefreshCwIcon,
   SearchIcon,
   SendIcon,
+  SmartphoneIcon,
   SquareIcon,
   UserIcon,
 } from "lucide-react";
@@ -24,7 +22,8 @@ import { type FormEvent, useEffect, useEffectEvent, useState } from "react";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { randomUUID } from "~/lib/utils";
-import { useProjects } from "~/state/entities";
+import { useProjects, useVisibleThreadShells } from "~/state/entities";
+import { buildThreadRouteParams } from "~/threadRoutes";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Dialog, DialogPopup } from "~/components/ui/dialog";
@@ -53,6 +52,16 @@ import {
   newCommandId,
   teamsAdminClient,
 } from "./teamsAdminClient";
+import {
+  classifyFeedbackMode,
+  DEFAULT_256TEAMS_REPO,
+  type FeedbackGameMode,
+  find256TeamsProject,
+  parseFeedbackTelemetry,
+  resolveLaunchModelSelection,
+  setTeamsAdminLaunchProvider,
+  useTeamsAdminLaunchProvider,
+} from "./teamsAdminLaunch";
 import { linkFeedbackReportsToThread, toLinkedFeedbackRef } from "./teamsAdminThreadLinks";
 
 interface TeamsAdminFeedbackViewProps {
@@ -76,9 +85,25 @@ const STATUS_FILTERS = [
 const CATEGORY_OPTIONS = [
   { value: "all", label: msg("All categories") },
   { value: "bug", label: msg("Bug") },
+  { value: "data", label: msg("Data") },
   { value: "feature", label: msg("Feature") },
   { value: "general", label: msg("General") },
   { value: "other", label: msg("Other") },
+] as const;
+
+const MODE_LABELS = {
+  club_manager: msg("Club Manager"),
+  world_cup: msg("World Cup"),
+  club_world: msg("Club World"),
+  predictor: msg("Predictor"),
+  match_2d: msg("2D Match"),
+  data: msg("Data"),
+} as const;
+
+const LAUNCH_PROVIDER_OPTIONS = [
+  { value: "auto" as const, label: msg("Auto") },
+  { value: "codex" as const, label: msg("Codex") },
+  { value: "antigravity" as const, label: msg("Antigravity") },
 ] as const;
 
 const STATUS_LABELS = {
@@ -118,8 +143,6 @@ const QUICK_REPLIES = [
   },
 ] as const;
 
-const DEFAULT_256TEAMS_REPO = "mxhamedA/world-256-knockout";
-const DEFAULT_256TEAMS_REPO_URL = `https://github.com/${DEFAULT_256TEAMS_REPO}`;
 const REWARD_AMOUNT_PRESETS = [100, 500, 1000, 5000] as const;
 
 function statusVariant(status: FeedbackStatus) {
@@ -156,7 +179,7 @@ function defaultResolutionForCategory(category: string): FeedbackResolutionType 
   return "answered";
 }
 
-type FixPromptPreset = "fix" | "investigate" | "repro-test";
+type FixPromptPreset = "fix" | "investigate" | "repro-test" | "data-fix";
 
 function buildFixInThreadPrompt(
   reports: ReadonlyArray<FeedbackReport>,
@@ -171,12 +194,16 @@ function buildFixInThreadPrompt(
         ? reports.length === 1
           ? `Write a regression test reproducing this 256teams ${reports[0]!.category} report, then implement and verify the fix:`
           : `Write regression test coverage reproducing these ${reports.length} related 256teams reports, then implement and verify the fix:`
-        : reports.length === 1
-          ? `Investigate and fix this 256teams ${reports[0]!.category} feedback report:`
-          : `Investigate and fix these ${reports.length} related 256teams feedback reports:`;
+        : preset === "data-fix"
+          ? reports.length === 1
+            ? `Fix this 256teams team/league/ratings data report and verify any related data files or schema checks:`
+            : `Fix these ${reports.length} 256teams team/league/ratings data reports and verify related data files:`
+          : reports.length === 1
+            ? `Investigate and fix this 256teams ${reports[0]!.category} feedback report:`
+            : `Investigate and fix these ${reports.length} related 256teams feedback reports:`;
 
   const mcpHint =
-    "Tip: you have the read-only `teams256-admin` MCP tools (`teams256_get_player`, `teams256_get_player_cards`, `teams256_get_player_predictor`, `teams256_list_feedback`) if you need live player or report context.";
+    "Tip: you have the read-only `teams256-admin` MCP tools (`teams256_get_player`, `teams256_get_player_cards`, `teams256_predictor_league`, `teams256_list_feedback`) if you need live player, predictor, or report context.";
 
   if (reports.length === 1) {
     const report = reports[0]!;
@@ -483,7 +510,9 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
   const messages = useMessages();
   const navigate = useNavigate();
   const projects = useProjects();
+  const visibleThreads = useVisibleThreadShells();
   const handleNewThread = useNewThreadHandler();
+  const launchProvider = useTeamsAdminLaunchProvider();
 
   const [statusFilter, setStatusFilter] = useState<FeedbackFilterStatus>("open");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
@@ -513,6 +542,8 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
   const [onlyScreenshot, setOnlyScreenshot] = useState(false);
   const [onlyNotifiable, setOnlyNotifiable] = useState(false);
   const [buildFilter, setBuildFilter] = useState<"all" | "latest" | "older">("all");
+  const [deviceFilter, setDeviceFilter] = useState<"all" | "mobile" | "desktop">("all");
+  const [modeFilter, setModeFilter] = useState<FeedbackGameMode | null>(null);
   const [pathFilter, setPathFilter] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkNotice, setBulkNotice] = useState<string | null>(null);
@@ -619,19 +650,31 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
   }
 
   const routeCounts = new Map<string, number>();
+  const modeCounts = new Map<FeedbackGameMode, number>();
   for (const report of reports) {
     const cleanPath = report.path?.trim();
-    if (!cleanPath) continue;
-    routeCounts.set(cleanPath, (routeCounts.get(cleanPath) ?? 0) + 1);
+    if (cleanPath) {
+      routeCounts.set(cleanPath, (routeCounts.get(cleanPath) ?? 0) + 1);
+    }
+    const mode = classifyFeedbackMode(report);
+    if (mode) {
+      modeCounts.set(mode, (modeCounts.get(mode) ?? 0) + 1);
+    }
   }
   const routeHotspots = [...routeCounts.entries()]
     .toSorted((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
     .slice(0, 6);
+  const modeBuckets = [...modeCounts.entries()].toSorted((left, right) => right[1] - left[1]);
 
   const filteredReports = reports.filter((report) => {
     if (onlyScreenshot && !report.hasScreenshot) return false;
     if (onlyNotifiable && !report.canNotify) return false;
     if (pathFilter && (report.path?.trim() ?? "") !== pathFilter) return false;
+    if (modeFilter && classifyFeedbackMode(report) !== modeFilter) return false;
+    if (deviceFilter !== "all") {
+      const telemetry = parseFeedbackTelemetry(report.message);
+      if (telemetry.deviceKind !== deviceFilter) return false;
+    }
     if (buildFilter === "older" && !isOlderBuildReport(report)) return false;
     if (buildFilter === "latest") {
       if (isOlderBuildReport(report)) return false;
@@ -639,6 +682,19 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     }
     return true;
   });
+
+  const matching256Project = find256TeamsProject(projects);
+  const openTargetThreads = visibleThreads
+    .filter((thread) => thread.settledAt === null)
+    .toSorted((left, right) => {
+      const leftMatch =
+        matching256Project !== null && left.projectId === matching256Project.id ? 0 : 1;
+      const rightMatch =
+        matching256Project !== null && right.projectId === matching256Project.id ? 0 : 1;
+      if (leftMatch !== rightMatch) return leftMatch - rightMatch;
+      return right.updatedAt.localeCompare(left.updatedAt);
+    })
+    .slice(0, 12);
 
   const activeSelectedId = selectedId ?? (!props.compact ? (filteredReports[0]?.id ?? null) : null);
   const detailKey = activeSelectedId ? `${activeSelectedId}\0${refreshTick}` : null;
@@ -684,8 +740,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
   ) {
     if (targets.length === 0) return;
     const prompt = buildFixInThreadPrompt(targets, preset);
-    const repo = promptLinkSourceControl.repository(DEFAULT_256TEAMS_REPO_URL);
-    const matchingProject = repo ? (findPromptLinkProjects(projects, repo)[0] ?? null) : null;
+    const matchingProject = find256TeamsProject(projects);
 
     if (!matchingProject) {
       const params = new URLSearchParams({ prompt, repo: DEFAULT_256TEAMS_REPO });
@@ -707,6 +762,13 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
 
     const draftStore = useComposerDraftStore.getState();
     draftStore.setPrompt(opened.draftId, prompt);
+    const modelSelection = resolveLaunchModelSelection(
+      matchingProject.environmentId,
+      launchProvider,
+    );
+    if (modelSelection) {
+      draftStore.setModelSelection(opened.draftId, modelSelection, { explicit: true });
+    }
     linkFeedbackReportsToThread(opened.threadId, targets.map(toLinkedFeedbackRef));
 
     const screenshotTargets = targets.filter((item) => item.hasScreenshot).slice(0, 6);
@@ -744,6 +806,62 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
         attachedCount > 0
           ? gt`Linked thread ready with ${attachedCount} screenshot(s) attached.`
           : gt`Linked to your 256teams thread. Mark fixed from the banner once shipped.`,
+    });
+  }
+
+  async function handleSendToOpenThread(targets: ReadonlyArray<FeedbackReport>, threadKey: string) {
+    if (targets.length === 0) return;
+    const thread = openTargetThreads.find(
+      (item) => `${item.environmentId}::${item.id}` === threadKey,
+    );
+    if (!thread) return;
+
+    setLaunchingThread(true);
+    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+    const draftStore = useComposerDraftStore.getState();
+    const existingPrompt = draftStore.getComposerDraft(threadRef)?.prompt?.trim() ?? "";
+    const addition = buildFixInThreadPrompt(targets, "fix");
+    const nextPrompt = existingPrompt ? `${existingPrompt}\n\n---\n\n${addition}` : addition;
+    draftStore.setPrompt(threadRef, nextPrompt);
+    linkFeedbackReportsToThread(thread.id, targets.map(toLinkedFeedbackRef));
+
+    let attachedCount = 0;
+    const screenshotTargets = targets.filter((item) => item.hasScreenshot).slice(0, 6);
+    for (const report of screenshotTargets) {
+      try {
+        const blob = await teamsAdminClient.fetchFeedbackScreenshotBlob(report.id);
+        const mimeType = blob.type || "image/png";
+        const ext = extensionForImageMime(mimeType);
+        const fileName = `feedback-${report.id.slice(0, 8)}.${ext}`;
+        const file = new File([blob], fileName, { type: mimeType });
+        const previewUrl = URL.createObjectURL(file);
+        const added = draftStore.addImage(threadRef, {
+          type: "image",
+          id: randomUUID(),
+          name: fileName,
+          mimeType,
+          sizeBytes: file.size,
+          previewUrl,
+          file,
+        });
+        if (added) attachedCount += 1;
+      } catch {
+        // Ignore individual screenshot failures.
+      }
+    }
+
+    setLaunchingThread(false);
+    toastManager.add({
+      type: "info",
+      title: gt`Appended to "${thread.title}"`,
+      description:
+        attachedCount > 0
+          ? gt`Added ${targets.length} report(s) and ${attachedCount} screenshot(s) to composer.`
+          : gt`Added ${targets.length} report(s) and linked to the thread banner.`,
+    });
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(threadRef),
     });
   }
 
@@ -923,7 +1041,12 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
   const allVisibleChecked =
     filteredReports.length > 0 && visibleCheckedCount === filteredReports.length;
   const hasQuickFilter =
-    onlyScreenshot || onlyNotifiable || buildFilter !== "all" || pathFilter !== null;
+    onlyScreenshot ||
+    onlyNotifiable ||
+    buildFilter !== "all" ||
+    deviceFilter !== "all" ||
+    modeFilter !== null ||
+    pathFilter !== null;
   const showDetailOnly = props.compact && selectedId !== null;
   const showListOnly = props.compact && selectedId === null;
 
@@ -1031,6 +1154,26 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
           >
             <T>Can notify</T>
           </Button>
+          <Button
+            size="xs"
+            variant={deviceFilter === "mobile" ? "secondary" : "ghost-muted"}
+            onClick={() => setDeviceFilter((value) => (value === "mobile" ? "all" : "mobile"))}
+          >
+            <SmartphoneIcon />
+            <span>
+              <T>Mobile</T>
+            </span>
+          </Button>
+          <Button
+            size="xs"
+            variant={deviceFilter === "desktop" ? "secondary" : "ghost-muted"}
+            onClick={() => setDeviceFilter((value) => (value === "desktop" ? "all" : "desktop"))}
+          >
+            <MonitorIcon />
+            <span>
+              <T>Desktop</T>
+            </span>
+          </Button>
           {filteredReports.length > 0 ? (
             <Button
               size="xs"
@@ -1068,6 +1211,8 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                 setOnlyScreenshot(false);
                 setOnlyNotifiable(false);
                 setBuildFilter("all");
+                setDeviceFilter("all");
+                setModeFilter(null);
                 setPathFilter(null);
               }}
             >
@@ -1075,6 +1220,64 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
             </Button>
           ) : null}
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+              <T>Launch model</T>
+            </span>
+            {LAUNCH_PROVIDER_OPTIONS.map((option) => (
+              <Button
+                key={option.value}
+                size="xs"
+                variant={launchProvider === option.value ? "secondary" : "ghost-muted"}
+                onClick={() => setTeamsAdminLaunchProvider(option.value)}
+              >
+                {messages(option.label)}
+              </Button>
+            ))}
+          </div>
+        </div>
+
+        {modeBuckets.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+              <T>Mode sweep</T>
+            </span>
+            {modeBuckets.map(([mode, count]) => {
+              const active = modeFilter === mode;
+              return (
+                <Button
+                  key={mode}
+                  size="xs"
+                  variant={active ? "secondary" : "ghost-muted"}
+                  onClick={() => setModeFilter(active ? null : mode)}
+                >
+                  <span>{messages(MODE_LABELS[mode])}</span>
+                  <Badge variant={active ? "info" : "outline"} size="sm">
+                    {count}
+                  </Badge>
+                </Button>
+              );
+            })}
+            {modeFilter && filteredReports.length > 0 ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={launchingThread}
+                onClick={() =>
+                  void handleFixInThread(
+                    filteredReports,
+                    modeFilter === "data" ? "data-fix" : "fix",
+                  )
+                }
+              >
+                <MessageSquarePlusIcon />
+                <span>{gt`Sweep ${filteredReports.length}`}</span>
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
 
         {routeHotspots.length > 0 ? (
           <div className="flex flex-wrap items-center gap-1">
@@ -1252,6 +1455,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
               const active = report.id === activeSelectedId;
               const checked = checkedIds.includes(report.id);
               const isOlder = isOlderBuildReport(report);
+              const telemetry = parseFeedbackTelemetry(report.message);
               return (
                 <div
                   key={report.id}
@@ -1289,6 +1493,11 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                       <Badge variant="outline" size="sm">
                         {report.category}
                       </Badge>
+                      {telemetry.deviceKind === "mobile" ? (
+                        <SmartphoneIcon className="size-3 shrink-0 text-muted-foreground" />
+                      ) : telemetry.deviceKind === "desktop" ? (
+                        <MonitorIcon className="size-3 shrink-0 text-muted-foreground" />
+                      ) : null}
                       {isOlder ? (
                         <Badge variant="warning" size="sm">
                           <T>Older</T>
@@ -1310,7 +1519,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                       ) : null}
                     </div>
                     <p className="line-clamp-2 text-xs leading-snug text-muted-foreground">
-                      {report.message}
+                      {telemetry.cleanMessage}
                     </p>
                   </button>
                 </div>
@@ -1430,6 +1639,38 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                 >
                   <T>Repro + test</T>
                 </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={launchingThread}
+                  onClick={() => void handleFixInThread([selectedReport], "data-fix")}
+                >
+                  <T>Data fix</T>
+                </Button>
+                {openTargetThreads.length > 0 ? (
+                  <div className="w-44">
+                    <Select
+                      value=""
+                      onValueChange={(value) => {
+                        if (value) void handleSendToOpenThread([selectedReport], value);
+                      }}
+                    >
+                      <SelectTrigger size="compact">
+                        <SelectValue placeholder={gt`Send to open thread…`} />
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {openTargetThreads.map((thread) => (
+                          <SelectItem
+                            key={`${thread.environmentId}::${thread.id}`}
+                            value={`${thread.environmentId}::${thread.id}`}
+                          >
+                            {thread.title}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </div>
+                ) : null}
                 {selectedReport.accountId ? (
                   <>
                     <Button
@@ -1489,33 +1730,74 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
               />
             ) : null}
 
-            <div className="rounded-lg border border-border bg-card p-3.5">
-              <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-                {selectedReport.message}
-              </p>
-              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-border/70 pt-2.5 text-2xs text-muted-foreground">
-                {selectedReport.path ? (
-                  <span className="flex items-center gap-1 font-mono">
-                    <ExternalLinkIcon className="size-3" />
-                    {selectedReport.path}
-                  </span>
-                ) : null}
-                {selectedReport.clientBuild ? (
-                  <span className="font-mono">{gt`build ${selectedReport.clientBuild}`}</span>
-                ) : null}
-                {selectedReport.cloudflareVersion ? (
-                  <span className="font-mono">
-                    {gt`cf ${selectedReport.cloudflareVersion.slice(0, 12)}`}
-                  </span>
-                ) : null}
-                {selectedReport.respondedAt ? (
-                  <span>{gt`Replied ${formatShortDateTime(selectedReport.respondedAt)}`}</span>
-                ) : null}
-                {selectedReport.readAt ? (
-                  <span>{gt`Read by player ${formatShortDateTime(selectedReport.readAt)}`}</span>
-                ) : null}
-              </div>
-            </div>
+            {(() => {
+              const telemetry = parseFeedbackTelemetry(selectedReport.message);
+              return (
+                <div className="rounded-lg border border-border bg-card p-3.5">
+                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+                    {telemetry.cleanMessage}
+                  </p>
+                  {telemetry.rawTag ? (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                      {telemetry.deviceKind ? (
+                        <Badge variant="secondary" size="sm">
+                          {telemetry.deviceKind === "mobile" ? <SmartphoneIcon /> : <MonitorIcon />}
+                          <span>
+                            {telemetry.deviceKind === "mobile" ? (
+                              <T>Mobile touch</T>
+                            ) : (
+                              <T>Desktop</T>
+                            )}
+                          </span>
+                        </Badge>
+                      ) : null}
+                      {telemetry.viewport ? (
+                        <Badge variant="outline" size="sm">
+                          {telemetry.viewport}
+                        </Badge>
+                      ) : null}
+                      {telemetry.browser ? (
+                        <Badge variant="outline" size="sm">
+                          {telemetry.browser}
+                        </Badge>
+                      ) : null}
+                      {telemetry.appHash ? (
+                        <Badge variant="outline" size="sm">
+                          {telemetry.appHash}
+                        </Badge>
+                      ) : null}
+                      {telemetry.contextLabel ? (
+                        <Badge variant="info" size="sm">
+                          {telemetry.contextLabel}
+                        </Badge>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-border/70 pt-2.5 text-2xs text-muted-foreground">
+                    {selectedReport.path ? (
+                      <span className="flex items-center gap-1 font-mono">
+                        <ExternalLinkIcon className="size-3" />
+                        {selectedReport.path}
+                      </span>
+                    ) : null}
+                    {selectedReport.clientBuild ? (
+                      <span className="font-mono">{gt`build ${selectedReport.clientBuild}`}</span>
+                    ) : null}
+                    {selectedReport.cloudflareVersion ? (
+                      <span className="font-mono">
+                        {gt`cf ${selectedReport.cloudflareVersion.slice(0, 12)}`}
+                      </span>
+                    ) : null}
+                    {selectedReport.respondedAt ? (
+                      <span>{gt`Replied ${formatShortDateTime(selectedReport.respondedAt)}`}</span>
+                    ) : null}
+                    {selectedReport.readAt ? (
+                      <span>{gt`Read by player ${formatShortDateTime(selectedReport.readAt)}`}</span>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })()}
 
             {selectedReport.hasScreenshot ? (
               <FeedbackScreenshotPreview reportId={selectedReport.id} />

@@ -294,8 +294,164 @@ export interface AuditHistoryResponse {
   readonly entries: ReadonlyArray<AuditHistoryEntry>;
 }
 
+export interface PredictLeagueSummary {
+  readonly id: string;
+  readonly slug: string | null;
+  readonly name: string;
+  readonly member_count: number;
+  readonly commissioner_id: string | null;
+  readonly manager_role: string | null;
+}
+
+export interface PredictOutcomeOdd {
+  readonly outcome: string;
+  readonly decimalOdds: number;
+  readonly points: number;
+  readonly bookmakerName?: string;
+}
+
+export interface PredictFixtureItem {
+  readonly fixture_id: number;
+  readonly home_team_id: number;
+  readonly home_team: string;
+  readonly home_badge_url: string | null;
+  readonly away_team_id: number;
+  readonly away_team: string;
+  readonly away_badge_url: string | null;
+  readonly kickoff_time: number;
+  readonly competition_name: string;
+  readonly competition_country: string;
+  readonly competition_round: string;
+  readonly curated_order: number | null;
+  readonly actual_home_score: number | null;
+  readonly actual_away_score: number | null;
+  readonly status: string;
+  readonly live_elapsed: number | null;
+  readonly result_fetched: number;
+  readonly scoring_completed_at: number | null;
+  readonly gameweek: number;
+  readonly locked: number;
+  readonly odds_bookmaker_name?: string | null;
+  readonly difficulty_points?: {
+    readonly home: number;
+    readonly draw: number;
+    readonly away: number;
+  } | null;
+  readonly outcome_odds?: ReadonlyArray<PredictOutcomeOdd>;
+  readonly predicted_home_score?: number | null;
+  readonly predicted_away_score?: number | null;
+  readonly points?: number | null;
+  readonly score_category?: string | null;
+}
+
+export interface PredictStandingRow {
+  readonly user_id: string;
+  readonly username: string;
+  readonly discord_username: string | null;
+  readonly manager_role: string | null;
+  readonly discord_connected: number;
+  readonly total_points: number;
+  readonly correct_scores: number;
+  readonly correct_results: number;
+  readonly gameweeks_played: number;
+  readonly joined_at: number;
+}
+
+export interface PredictGwStandingRow {
+  readonly user_id: string;
+  readonly username: string;
+  readonly discord_username: string | null;
+  readonly manager_role: string | null;
+  readonly discord_connected: number;
+  readonly points: number;
+  readonly correct_scores: number;
+  readonly joined_at: number;
+}
+
+export interface PredictMonthOption {
+  readonly key: string;
+  readonly label: string;
+}
+
+export interface PredictLeagueHubResponse {
+  readonly league: {
+    readonly id: string;
+    readonly slug: string | null;
+    readonly name: string;
+    readonly code: string;
+    readonly description: string | null;
+    readonly commissionerId: string;
+    readonly slateMode: string;
+    readonly isPublic: boolean;
+  };
+  readonly isCommissioner: boolean;
+  readonly isLeagueOwner: boolean;
+  readonly canPickMatches: boolean;
+  readonly season: number;
+  readonly currentGameweek: number;
+  readonly nextWeeklyGameweek: number;
+  readonly selectedGameweek: number;
+  readonly availableGameweeks: ReadonlyArray<number>;
+  readonly roundLabels: Readonly<Record<string, string>>;
+  readonly fixtures: ReadonlyArray<PredictFixtureItem>;
+  readonly standings: ReadonlyArray<PredictStandingRow>;
+  readonly gameweekStandings: ReadonlyArray<PredictGwStandingRow>;
+  readonly availableMonths: ReadonlyArray<PredictMonthOption>;
+  readonly gameweekComplete: boolean;
+}
+
+export interface PredictMonthlyStandingRow {
+  readonly user_id: string;
+  readonly username: string;
+  readonly discord_username: string | null;
+  readonly total_points?: number;
+  readonly points?: number;
+  readonly correct_scores?: number;
+  readonly correct_results?: number;
+}
+
+export interface PredictMonthlyStandingsResponse {
+  readonly selectedMonth: string;
+  readonly monthlyStandings: ReadonlyArray<PredictMonthlyStandingRow>;
+  readonly immutable: boolean;
+}
+
+export interface PredictMemberWeekScoresResponse {
+  readonly account: { readonly id: string; readonly username: string };
+  readonly selectedGameweek: number;
+  readonly fixtures: ReadonlyArray<PredictFixtureItem>;
+}
+
+export interface PredictSlatePickerFixture {
+  readonly fixtureId: number;
+  readonly leagueId?: number;
+  readonly kickoffTime: number;
+  readonly homeTeam: string;
+  readonly homeBadgeUrl: string | null;
+  readonly awayTeam: string;
+  readonly awayBadgeUrl: string | null;
+  readonly competitionName: string;
+  readonly competitionCountry: string;
+  readonly competitionRound: string;
+  readonly existingSelectionOnly?: boolean;
+}
+
+export interface PredictSlatePickerResponse {
+  readonly gameweek: number;
+  readonly maxPickCount: number;
+  readonly window: {
+    readonly start: string;
+    readonly end: string;
+    readonly friday: string;
+    readonly monday: string;
+  };
+  readonly selectedFixtureIds: ReadonlyArray<number>;
+  readonly fixtures: ReadonlyArray<PredictSlatePickerFixture>;
+  readonly dataNotice?: string | null;
+}
+
 interface RequestOptions {
-  readonly method?: "GET" | "POST" | undefined;
+  readonly method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | undefined;
   readonly searchParams?: Record<string, string> | undefined;
   readonly body?: unknown;
   readonly signal?: AbortSignal | undefined;
@@ -766,4 +922,59 @@ export const teamsAdminClient = {
       signal,
     });
   },
+
+  getPredictProfile: (signal?: AbortSignal) =>
+    requestJson<{ readonly leagues: ReadonlyArray<PredictLeagueSummary> }>(
+      "/api/256teams-admin/predict/profile",
+      { signal },
+    ),
+
+  getPredictLeagueHub: (leagueId: string, gameweek?: number, signal?: AbortSignal) => {
+    const searchParams: Record<string, string> = {};
+    if (gameweek !== undefined) searchParams.gameweek = String(gameweek);
+    return requestJson<PredictLeagueHubResponse>(
+      `/api/256teams-admin/predict/leagues/${leagueId}`,
+      { searchParams, signal },
+    );
+  },
+
+  getPredictMonthlyStandings: (leagueId: string, month: string, signal?: AbortSignal) =>
+    requestJson<PredictMonthlyStandingsResponse>(
+      `/api/256teams-admin/predict/leagues/${leagueId}/monthly-standings`,
+      { searchParams: { month }, signal },
+    ),
+
+  getPredictMemberWeekScores: (
+    leagueId: string,
+    gameweek: number,
+    memberId: string,
+    signal?: AbortSignal,
+  ) =>
+    requestJson<PredictMemberWeekScoresResponse>(
+      `/api/256teams-admin/predict/leagues/${leagueId}/weeks/${gameweek}/members/${memberId}/scores`,
+      { signal },
+    ),
+
+  getPredictSlateFixtures: (leagueId: string, gameweek: number, signal?: AbortSignal) =>
+    requestJson<PredictSlatePickerResponse>("/api/256teams-admin/predict/slates/fixtures", {
+      searchParams: { leagueId, gameweek: String(gameweek) },
+      signal,
+    }),
+
+  publishPredictSlate: (body: {
+    readonly leagueId: string;
+    readonly gameweek: number;
+    readonly title?: string;
+    readonly fixtureIds: ReadonlyArray<number>;
+  }) =>
+    requestJson<{ readonly ok?: boolean; readonly gameweek?: number }>(
+      "/api/256teams-admin/predict/slates",
+      { method: "POST", body },
+    ),
+
+  removePredictMember: (leagueId: string, memberId: string) =>
+    requestJson<{ readonly removed?: boolean }>(
+      `/api/256teams-admin/predict/leagues/${leagueId}/members/${memberId}`,
+      { method: "DELETE" },
+    ),
 };

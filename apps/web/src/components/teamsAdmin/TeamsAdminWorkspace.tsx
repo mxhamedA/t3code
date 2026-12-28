@@ -8,6 +8,7 @@ import {
   RotateCcwIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
+  TargetIcon,
   UsersIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -29,8 +30,9 @@ import { TeamsAdminFeedbackView } from "./TeamsAdminFeedbackView";
 import { TeamsAdminModerationRulesView } from "./TeamsAdminModerationRulesView";
 import { TeamsAdminOverviewView } from "./TeamsAdminOverviewView";
 import { TeamsAdminPlayersView } from "./TeamsAdminPlayersView";
+import { TeamsAdminPredictorView } from "./TeamsAdminPredictorView";
 
-export type TeamsAdminTab = "feedback" | "overview" | "players" | "rules" | "audit";
+export type TeamsAdminTab = "feedback" | "predictor" | "overview" | "players" | "rules" | "audit";
 
 interface TeamsAdminWorkspaceProps {
   readonly mode: "page" | "panel";
@@ -232,6 +234,7 @@ export function TeamsAdminWorkspace(props: TeamsAdminWorkspaceProps) {
       icon: MessageSquareWarningIcon,
       count: openFeedbackCount,
     },
+    { id: "predictor", label: gt`Predictor`, icon: TargetIcon },
     { id: "overview", label: gt`Overview`, icon: LayoutDashboardIcon },
     { id: "players", label: gt`Players`, icon: UsersIcon },
     { id: "rules", label: compact ? gt`Rules` : gt`Username rules`, icon: ShieldAlertIcon },
@@ -322,6 +325,12 @@ export function TeamsAdminWorkspace(props: TeamsAdminWorkspaceProps) {
             onOpenPlayer={openPlayerAccount}
             onOpenAudit={openAuditTarget}
             onMutated={() => setOverviewTick((tick) => tick + 1)}
+          />
+        ) : activeTab === "predictor" ? (
+          <TeamsAdminPredictorView
+            compact={compact}
+            onOpenPlayer={openPlayerAccount}
+            onOpenFeedback={() => setActiveTab("feedback")}
           />
         ) : activeTab === "overview" ? (
           <TeamsAdminOverviewView

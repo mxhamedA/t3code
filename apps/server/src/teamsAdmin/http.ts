@@ -23,6 +23,7 @@ const SESSION_COOKIE_NAME = "__Host-world256_session";
 const SESSION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const SESSION_FILE_NAME = "256teams-admin-session.json";
 const PROXY_ROUTE_PREFIX = "/api/256teams-admin/proxy/";
+const PREDICT_ROUTE_PREFIX = "/api/256teams-admin/predict/";
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
 
 const ALLOWED_PROXY_PATTERNS: ReadonlyArray<RegExp> = [
@@ -40,6 +41,20 @@ const ALLOWED_PROXY_PATTERNS: ReadonlyArray<RegExp> = [
   /^history$/,
   /^card-designs\/player-[a-z0-9-]+$/i,
 ];
+
+const ALLOWED_PREDICT_PATTERNS: ReadonlyArray<RegExp> = [
+  /^landing$/,
+  /^profile$/,
+  /^slates\/fixtures$/,
+  /^slates$/,
+  /^leagues\/[a-z0-9-]+$/i,
+  /^leagues\/[a-z0-9-]+\/monthly-standings$/i,
+  /^leagues\/[a-z0-9-]+\/picker-settings$/i,
+  /^leagues\/[a-z0-9-]+\/weeks\/\d+\/members\/[a-z0-9-]+\/scores$/i,
+  /^leagues\/[a-z0-9-]+\/members\/[a-z0-9-]+$/i,
+];
+
+const ALLOWED_PREDICT_DELETE_PATTERN = /^leagues\/[a-z0-9-]+\/members\/[a-z0-9-]+$/i;
 
 const StoredSessionSchema = Schema.Struct({
   token: Schema.String,
@@ -114,6 +129,27 @@ export function validateTeamsAdminProxyPath(rawSuffix: string): string | null {
     return null;
   }
   return ALLOWED_PROXY_PATTERNS.some((pattern) => pattern.test(normalized)) ? normalized : null;
+}
+
+export function validateTeamsPredictProxyPath(
+  rawSuffix: string,
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" = "GET",
+): string | null {
+  const normalized = rawSuffix.replace(/^\/+/, "");
+  if (
+    !normalized ||
+    normalized.includes("..") ||
+    normalized.includes("\\") ||
+    normalized.includes("\0") ||
+    normalized.includes("?") ||
+    normalized.includes("#")
+  ) {
+    return null;
+  }
+  if (method === "DELETE" && !ALLOWED_PREDICT_DELETE_PATTERN.test(normalized)) {
+    return null;
+  }
+  return ALLOWED_PREDICT_PATTERNS.some((pattern) => pattern.test(normalized)) ? normalized : null;
 }
 
 function defaultBaseUrl(): string {
@@ -460,6 +496,98 @@ const handleProxyRequest = (method: "GET" | "POST") =>
 const proxyGetRoute = HttpRouter.add("GET", `${PROXY_ROUTE_PREFIX}*`, handleProxyRequest("GET"));
 const proxyPostRoute = HttpRouter.add("POST", `${PROXY_ROUTE_PREFIX}*`, handleProxyRequest("POST"));
 
+const handlePredictProxyRequest = (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE") =>
+  withRouteGuards(
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const url = requestUrl(request);
+      if (Option.isNone(url)) {
+        return jsonResponse({ error: "Bad request." }, 400);
+      }
+      const rawSuffix = url.value.pathname.slice(PREDICT_ROUTE_PREFIX.length);
+      const suffix = validateTeamsPredictProxyPath(rawSuffix, method);
+      if (!suffix) {
+        return jsonResponse({ error: "Unknown 256teams predictor endpoint." }, 404);
+      }
+
+      const stored = yield* readStoredSession;
+      if (!stored) {
+        return jsonResponse({ error: "Sign in to 256teams Admin first." }, 401);
+      }
+
+      const upstreamPath = suffix === "landing" ? "/api/predict" : `/api/predict/${suffix}`;
+      const targetUrl = `${stored.baseUrl}${upstreamPath}${url.value.search}`;
+      let upstreamRequest =
+        method === "GET"
+          ? HttpClientRequest.get(targetUrl)
+          : method === "DELETE"
+            ? HttpClientRequest.delete(targetUrl)
+            : method === "PUT"
+              ? HttpClientRequest.put(targetUrl).pipe(
+                  HttpClientRequest.bodyText(
+                    yield* request.text,
+                    "application/json; charset=utf-8",
+                  ),
+                )
+              : method === "PATCH"
+                ? HttpClientRequest.patch(targetUrl).pipe(
+                    HttpClientRequest.bodyText(
+                      yield* request.text,
+                      "application/json; charset=utf-8",
+                    ),
+                  )
+                : HttpClientRequest.post(targetUrl).pipe(
+                    HttpClientRequest.bodyText(
+                      yield* request.text,
+                      "application/json; charset=utf-8",
+                    ),
+                  );
+      upstreamRequest = upstreamRequest.pipe(
+        HttpClientRequest.setHeader("Cookie", `${SESSION_COOKIE_NAME}=${stored.token}`),
+        HttpClientRequest.setHeader("Origin", stored.baseUrl),
+        HttpClientRequest.setHeader("Accept", "application/json"),
+      );
+
+      const httpClient = yield* HttpClient.HttpClient;
+      const upstreamResponse = yield* httpClient.execute(upstreamRequest);
+      const contentType =
+        upstreamResponse.headers["content-type"] ?? "application/json; charset=utf-8";
+      const text = yield* upstreamResponse.text;
+      return HttpServerResponse.text(text, {
+        status: upstreamResponse.status,
+        contentType,
+        headers: NO_STORE_HEADERS,
+      });
+    }),
+  );
+
+const predictGetRoute = HttpRouter.add(
+  "GET",
+  `${PREDICT_ROUTE_PREFIX}*`,
+  handlePredictProxyRequest("GET"),
+);
+const predictPostRoute = HttpRouter.add(
+  "POST",
+  `${PREDICT_ROUTE_PREFIX}*`,
+  handlePredictProxyRequest("POST"),
+);
+const predictPutRoute = HttpRouter.add(
+  "PUT",
+  `${PREDICT_ROUTE_PREFIX}*`,
+  handlePredictProxyRequest("PUT"),
+);
+const predictPatchRoute = HttpRouter.add(
+  "PATCH",
+  `${PREDICT_ROUTE_PREFIX}*`,
+  handlePredictProxyRequest("PATCH"),
+);
+const predictDeleteRoute = HttpRouter.add(
+  "DELETE",
+  `${PREDICT_ROUTE_PREFIX}*`,
+  handlePredictProxyRequest("DELETE"),
+);
+
 export const layer = Layer.mergeAll(
   statusRoute,
   loginRoute,
@@ -467,4 +595,9 @@ export const layer = Layer.mergeAll(
   logoutRoute,
   proxyGetRoute,
   proxyPostRoute,
+  predictGetRoute,
+  predictPostRoute,
+  predictPutRoute,
+  predictPatchRoute,
+  predictDeleteRoute,
 );
