@@ -307,7 +307,44 @@ function isSameOriginBrowserPrimary(): boolean {
   return new URL(resolvePrimaryEnvironmentHttpUrl("/")).origin === window.location.origin;
 }
 
+const LOCAL_BRIDGE_ORIGIN = "http://127.0.0.1:25680";
+let useLocalBridge = false;
+
+function buildBridgeUrl(pathname: string, searchParams?: Record<string, string>): string {
+  const url = new URL(pathname, LOCAL_BRIDGE_ORIGIN);
+  if (searchParams) {
+    url.search = new URLSearchParams(searchParams).toString();
+  }
+  return url.toString();
+}
+
+async function fetchLocalBridge(pathname: string, options?: RequestOptions): Promise<Response> {
+  const headers = new Headers();
+  if (options?.body !== undefined) {
+    headers.set("Content-Type", "application/json");
+  }
+  try {
+    return await fetch(buildBridgeUrl(pathname, options?.searchParams), {
+      method: options?.method ?? "GET",
+      headers,
+      credentials: "omit",
+      ...(options?.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      ...(options?.signal ? { signal: options.signal } : {}),
+    });
+  } catch (cause) {
+    if (options?.signal?.aborted) throw cause;
+    throw new Error(
+      "256teams local bridge is not running on 127.0.0.1:25680. Run scripts/teams256-bridge-start.vbs and retry.",
+      { cause },
+    );
+  }
+}
+
 async function authenticatedFetch(pathname: string, options?: RequestOptions): Promise<Response> {
+  if (useLocalBridge) {
+    return fetchLocalBridge(pathname, options);
+  }
+
   const url = resolvePrimaryEnvironmentHttpUrl(pathname, options?.searchParams);
   const headers = new Headers();
   if (options?.body !== undefined) {
@@ -320,13 +357,25 @@ async function authenticatedFetch(pathname: string, options?: RequestOptions): P
       headers.set("Authorization", `Bearer ${bearer}`);
     }
   }
-  return fetch(url, {
+  const response = await fetch(url, {
     method: options?.method ?? "GET",
     headers,
     credentials: sameOrigin ? "include" : "omit",
     ...(options?.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
     ...(options?.signal ? { signal: options.signal } : {}),
   });
+
+  // When loaded as a Custom Frontend inside stock T3 Code Nightly, unknown GET /api/* paths fall
+  // through to the SPA HTML fallback (200 text/html) and POST paths return 404.
+  const responseContentType = (response.headers.get("content-type") ?? "").toLowerCase();
+  const isStockServerMissingRoute =
+    responseContentType.includes("text/html") ||
+    (response.status === 404 && !responseContentType.includes("application/json"));
+  if (isStockServerMissingRoute) {
+    useLocalBridge = true;
+    return fetchLocalBridge(pathname, options);
+  }
+  return response;
 }
 
 async function requestJson<T>(pathname: string, options?: RequestOptions): Promise<T> {

@@ -1,5 +1,11 @@
 import { T, useGT } from "gt-react";
-import { GlobeIcon, KeyRoundIcon, ShieldCheckIcon } from "lucide-react";
+import {
+  ExternalLinkIcon,
+  GlobeIcon,
+  KeyRoundIcon,
+  RotateCcwIcon,
+  ShieldCheckIcon,
+} from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -26,6 +32,19 @@ export function TeamsAdminAuthGate(props: TeamsAdminAuthGateProps) {
 
   const hasDesktopOAuth =
     typeof window !== "undefined" && typeof window.desktopBridge?.signInTeamsAdmin === "function";
+  const restoreBundledFrontend =
+    typeof window !== "undefined" && window.desktopBridge?.isCustomFrontend?.() === true
+      ? window.desktopBridge.restoreBundledFrontend
+      : undefined;
+
+  function openExternalAdmin() {
+    const url = `${props.baseUrl}/admin`;
+    if (window.desktopBridge?.openExternal) {
+      void window.desktopBridge.openExternal(url);
+      return;
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
 
   async function handlePasswordSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -235,7 +254,13 @@ export function TeamsAdminAuthGate(props: TeamsAdminAuthGateProps) {
                 onChange={(event) => setSessionToken(event.target.value)}
                 disabled={busy !== null}
               />
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Button type="button" size="xs" variant="ghost-muted" onClick={openExternalAdmin}>
+                  <ExternalLinkIcon />
+                  <span>
+                    <T>Open 256teams.com/admin</T>
+                  </span>
+                </Button>
                 <Button type="submit" size="sm" variant="secondary" disabled={busy !== null}>
                   {busy === "token" ? <Spinner /> : null}
                   <span>
@@ -246,6 +271,17 @@ export function TeamsAdminAuthGate(props: TeamsAdminAuthGateProps) {
             </form>
           ) : null}
         </div>
+
+        {restoreBundledFrontend ? (
+          <div className="mt-3 flex justify-end border-t border-border/70 pt-3">
+            <Button size="xs" variant="ghost-muted" onClick={() => void restoreBundledFrontend()}>
+              <RotateCcwIcon />
+              <span>
+                <T>Restore stock T3 UI</T>
+              </span>
+            </Button>
+          </div>
+        ) : null}
       </div>
     </div>
   );

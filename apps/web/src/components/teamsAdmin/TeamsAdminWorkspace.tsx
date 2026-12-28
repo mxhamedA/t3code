@@ -5,6 +5,7 @@ import {
   LogOutIcon,
   MessageSquareWarningIcon,
   RefreshCwIcon,
+  RotateCcwIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
   UsersIcon,
@@ -49,6 +50,10 @@ interface OverviewFetchState {
 export function TeamsAdminWorkspace(props: TeamsAdminWorkspaceProps) {
   const gt = useGT();
   const compact = props.mode === "panel";
+  const restoreBundledFrontend =
+    typeof window !== "undefined" && window.desktopBridge?.isCustomFrontend?.() === true
+      ? window.desktopBridge.restoreBundledFrontend
+      : undefined;
 
   const [authTick, setAuthTick] = useState(1);
   const [authState, setAuthState] = useState<AuthFetchState>({
@@ -155,10 +160,20 @@ export function TeamsAdminWorkspace(props: TeamsAdminWorkspaceProps) {
   if (authError && !authStatus) {
     return (
       <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-background p-6 text-center">
-        <p className="text-sm text-destructive-foreground">{authError}</p>
-        <Button size="sm" variant="outline" onClick={() => setAuthTick((tick) => tick + 1)}>
-          <T>Retry</T>
-        </Button>
+        <p className="max-w-md text-sm text-destructive-foreground">{authError}</p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button size="sm" variant="outline" onClick={() => setAuthTick((tick) => tick + 1)}>
+            <T>Retry</T>
+          </Button>
+          {restoreBundledFrontend ? (
+            <Button size="sm" variant="ghost-muted" onClick={() => void restoreBundledFrontend()}>
+              <RotateCcwIcon />
+              <span>
+                <T>Restore stock T3 UI</T>
+              </span>
+            </Button>
+          ) : null}
+        </div>
       </div>
     );
   }
@@ -220,6 +235,16 @@ export function TeamsAdminWorkspace(props: TeamsAdminWorkspaceProps) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            {restoreBundledFrontend ? (
+              <Button size="xs" variant="ghost-muted" onClick={() => void restoreBundledFrontend()}>
+                <RotateCcwIcon />
+                {!compact ? (
+                  <span>
+                    <T>Stock UI</T>
+                  </span>
+                ) : null}
+              </Button>
+            ) : null}
             <Button
               size="icon-xs"
               variant="ghost-muted"
