@@ -13,6 +13,8 @@ import {
   MessageSquarePlusIcon,
   RefreshCwIcon,
   SendIcon,
+  SlidersHorizontalIcon,
+  SearchIcon,
   Trash2Icon,
   TrophyIcon,
   UserIcon,
@@ -37,6 +39,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { toastManager } from "~/components/ui/toast";
 
 import {
+  type AiFixtureResultSuggestion,
   formatCompactNumber,
   formatShortDateTime,
   newCommandId,
@@ -52,6 +55,11 @@ import {
   type PredictStandingRow,
   teamsAdminClient,
 } from "./teamsAdminClient";
+import {
+  isCustomPredictorFixture,
+  PredictorCustomAiPanel,
+  PredictorFixtureInlineControls,
+} from "./TeamsAdminPredictorCustomPanel";
 import {
   DEFAULT_256TEAMS_REPO,
   find256TeamsProject,
@@ -69,13 +77,14 @@ interface TeamsAdminPredictorViewProps {
   readonly onOpenFeedback: () => void;
 }
 
-type PredictorSubTab = "fixtures" | "standings" | "slate";
+type PredictorSubTab = "fixtures" | "standings" | "slate" | "custom";
 type StandingsScope = "overall" | "gameweek" | "monthly";
 
 const SUB_TABS = [
   { id: "fixtures" as const, label: msg("Fixtures & Health") },
   { id: "standings" as const, label: msg("Standings & Corrections") },
   { id: "slate" as const, label: msg("Slate Builder") },
+  { id: "custom" as const, label: msg("Custom & AI") },
 ] as const;
 
 interface FixtureAnomaly {
@@ -260,6 +269,13 @@ export function TeamsAdminPredictorView(props: TeamsAdminPredictorViewProps) {
   const [requestedGw, setRequestedGw] = useState<number | undefined>(undefined);
   const [refreshTick, setRefreshTick] = useState(1);
   const [launchingThread, setLaunchingThread] = useState(false);
+  const [editingFixtureId, setEditingFixtureId] = useState<number | null>(null);
+  const [checkingAiResults, setCheckingAiResults] = useState(false);
+  const [aiResultsSummary, setAiResultsSummary] = useState<string | null>(null);
+  const [aiResultsError, setAiResultsError] = useState<string | null>(null);
+  const [aiSuggestions, setAiSuggestions] = useState<
+    Readonly<Record<number, AiFixtureResultSuggestion>>
+  >({});
 
   const [profileState, setProfileState] = useState<ProfileFetchState>({
     loaded: false,
@@ -387,6 +403,53 @@ export function TeamsAdminPredictorView(props: TeamsAdminPredictorViewProps) {
   const nowMs = hubState.fetchedAt;
   const anomalies = hub ? detectFixtureAnomalies(hub.fixtures, nowMs) : [];
   const criticalAnomalies = anomalies.filter((item) => item.kind !== "missing_odds");
+  const unfinishedFixtures = (hub?.fixtures ?? []).filter(
+    (fixture) => fixture.result_fetched === 0,
+  );
+
+  async function handleAiCheckScores() {
+    if (unfinishedFixtures.length === 0) return;
+    setCheckingAiResults(true);
+    setAiResultsError(null);
+    setAiResultsSummary(null);
+    const prioritized = [...unfinishedFixtures]
+      .toSorted((left, right) => {
+        const leftCustom = isCustomPredictorFixture(left.fixture_id) ? 0 : 1;
+        const rightCustom = isCustomPredictorFixture(right.fixture_id) ? 0 : 1;
+        if (leftCustom !== rightCustom) return leftCustom - rightCustom;
+        return left.kickoff_time - right.kickoff_time;
+      })
+      .slice(0, 10);
+    try {
+      const response = await teamsAdminClient.aiLookupResults({
+        fixtures: prioritized.map((fixture) => ({
+          fixtureId: fixture.fixture_id,
+          homeTeam: fixture.home_team,
+          awayTeam: fixture.away_team,
+          competitionName: fixture.competition_name,
+          kickoffTime: fixture.kickoff_time,
+        })),
+      });
+      const mapped: Record<number, AiFixtureResultSuggestion> = {};
+      for (const item of response.results) {
+        mapped[item.fixtureId] = item;
+      }
+      setAiSuggestions(mapped);
+      setAiResultsSummary(response.summary);
+      const firstReady = response.results.find(
+        (item) =>
+          (item.status === "FT" || item.status === "AET" || item.status === "PEN") &&
+          item.homeScore !== null &&
+          item.awayScore !== null,
+      );
+      if (firstReady) {
+        setEditingFixtureId(firstReady.fixtureId);
+      }
+    } catch (cause) {
+      setAiResultsError(cause instanceof Error ? cause.message : gt`Could not check live scores.`);
+    }
+    setCheckingAiResults(false);
+  }
 
   const searchLower = memberSearch.trim().toLowerCase();
   const filteredOverall: ReadonlyArray<PredictStandingRow> = (hub?.standings ?? []).filter(
@@ -607,6 +670,35 @@ export function TeamsAdminPredictorView(props: TeamsAdminPredictorViewProps) {
 
             {subTab === "fixtures" ? (
               <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={checkingAiResults || unfinishedFixtures.length === 0}
+                      onClick={() => void handleAiCheckScores()}
+                    >
+                      {checkingAiResults ? <Spinner /> : <SearchIcon />}
+                      <span>
+                        {checkingAiResults ? <T>Checking live scores…</T> : <T>AI check scores</T>}
+                      </span>
+                    </Button>
+                    <Button size="xs" variant="ghost-muted" onClick={() => setSubTab("custom")}>
+                      <CalendarPlusIcon />
+                      <span>
+                        <T>Add custom match</T>
+                      </span>
+                    </Button>
+                  </div>
+                  {aiResultsSummary ? (
+                    <span className="text-2xs text-muted-foreground">{aiResultsSummary}</span>
+                  ) : null}
+                </div>
+
+                {aiResultsError ? (
+                  <p className="text-xs text-destructive-foreground">{aiResultsError}</p>
+                ) : null}
+
                 {anomalies.length > 0 ? (
                   <div className="space-y-2 rounded-lg border border-warning/40 bg-warning/10 p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -682,91 +774,126 @@ export function TeamsAdminPredictorView(props: TeamsAdminPredictorViewProps) {
                                     : statusInfo.code;
                       const hasScore =
                         fixture.actual_home_score !== null && fixture.actual_away_score !== null;
+                      const isCustom = isCustomPredictorFixture(fixture.fixture_id);
+                      const aiSuggestion = aiSuggestions[fixture.fixture_id];
+                      const isEditing = editingFixtureId === fixture.fixture_id;
                       return (
-                        <div
-                          key={fixture.fixture_id}
-                          className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5"
-                        >
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge variant={statusInfo.variant} size="sm">
-                                {statusLabel}
-                              </Badge>
-                              <span className="text-2xs text-muted-foreground">
-                                {fixture.competition_name}
-                              </span>
-                              <span className="font-mono text-2xs text-muted-foreground">
-                                #{fixture.fixture_id}
-                              </span>
-                              <span className="text-2xs text-muted-foreground tabular-nums">
-                                {formatShortDateTime(fixture.kickoff_time)}
-                              </span>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-foreground">
-                              {fixture.home_badge_url ? (
-                                <img
-                                  src={fixture.home_badge_url}
-                                  alt=""
-                                  loading="lazy"
-                                  className="size-4 object-contain"
-                                />
-                              ) : null}
-                              <span>{fixture.home_team}</span>
-                              <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs tabular-nums">
-                                {hasScore
-                                  ? `${fixture.actual_home_score} - ${fixture.actual_away_score}`
-                                  : "vs"}
-                              </span>
-                              <span>{fixture.away_team}</span>
-                              {fixture.away_badge_url ? (
-                                <img
-                                  src={fixture.away_badge_url}
-                                  alt=""
-                                  loading="lazy"
-                                  className="size-4 object-contain"
-                                />
-                              ) : null}
-                            </div>
-
-                            {fixture.difficulty_points ? (
-                              <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground tabular-nums">
-                                <span>
-                                  {gt`Pts: H ${fixture.difficulty_points.home} · D ${fixture.difficulty_points.draw} · A ${fixture.difficulty_points.away}`}
+                        <div key={fixture.fixture_id} className="px-3.5 py-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2.5">
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Badge variant={statusInfo.variant} size="sm">
+                                  {statusLabel}
+                                </Badge>
+                                {isCustom ? (
+                                  <Badge variant="info" size="sm">
+                                    <T>Custom</T>
+                                  </Badge>
+                                ) : null}
+                                {aiSuggestion &&
+                                aiSuggestion.homeScore !== null &&
+                                aiSuggestion.awayScore !== null ? (
+                                  <Badge variant="secondary" size="sm">
+                                    {gt`AI: ${aiSuggestion.homeScore}-${aiSuggestion.awayScore} (${aiSuggestion.status})`}
+                                  </Badge>
+                                ) : null}
+                                <span className="text-2xs text-muted-foreground">
+                                  {fixture.competition_name}
                                 </span>
-                                {fixture.odds_bookmaker_name ? (
-                                  <span>{fixture.odds_bookmaker_name}</span>
+                                <span className="font-mono text-2xs text-muted-foreground">
+                                  #{fixture.fixture_id}
+                                </span>
+                                <span className="text-2xs text-muted-foreground tabular-nums">
+                                  {formatShortDateTime(fixture.kickoff_time)}
+                                </span>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-foreground">
+                                {fixture.home_badge_url ? (
+                                  <img
+                                    src={fixture.home_badge_url}
+                                    alt=""
+                                    loading="lazy"
+                                    className="size-4 object-contain"
+                                  />
+                                ) : null}
+                                <span>{fixture.home_team}</span>
+                                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs tabular-nums">
+                                  {hasScore
+                                    ? `${fixture.actual_home_score} - ${fixture.actual_away_score}`
+                                    : "vs"}
+                                </span>
+                                <span>{fixture.away_team}</span>
+                                {fixture.away_badge_url ? (
+                                  <img
+                                    src={fixture.away_badge_url}
+                                    alt=""
+                                    loading="lazy"
+                                    className="size-4 object-contain"
+                                  />
                                 ) : null}
                               </div>
-                            ) : null}
+
+                              {fixture.difficulty_points ? (
+                                <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground tabular-nums">
+                                  <span>
+                                    {gt`Pts: H ${fixture.difficulty_points.home} · D ${fixture.difficulty_points.draw} · A ${fixture.difficulty_points.away}`}
+                                  </span>
+                                  {fixture.odds_bookmaker_name ? (
+                                    <span>{fixture.odds_bookmaker_name}</span>
+                                  ) : null}
+                                </div>
+                              ) : null}
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1">
+                              {fixture.locked === 1 ? (
+                                <LockIcon className="size-3.5 text-muted-foreground" />
+                              ) : null}
+                              <Button
+                                size="xs"
+                                variant={isEditing ? "secondary" : "outline"}
+                                onClick={() =>
+                                  setEditingFixtureId(isEditing ? null : fixture.fixture_id)
+                                }
+                              >
+                                <SlidersHorizontalIcon />
+                                <span>
+                                  <T>Grade / Edit</T>
+                                </span>
+                              </Button>
+                              <Button
+                                size="xs"
+                                variant="ghost-muted"
+                                disabled={launchingThread}
+                                onClick={() =>
+                                  void launchPredictorThread(
+                                    buildFixtureDebugPrompt(
+                                      hub.league.slug || hub.league.id,
+                                      hub.league.name,
+                                      hub.selectedGameweek,
+                                      [fixture],
+                                    ),
+                                    gt`Fixture debug draft ready`,
+                                  )
+                                }
+                              >
+                                <MessageSquarePlusIcon />
+                                <span>
+                                  <T>Fix in thread</T>
+                                </span>
+                              </Button>
+                            </div>
                           </div>
 
-                          <div className="flex shrink-0 items-center gap-1">
-                            {fixture.locked === 1 ? (
-                              <LockIcon className="size-3.5 text-muted-foreground" />
-                            ) : null}
-                            <Button
-                              size="xs"
-                              variant="ghost-muted"
-                              disabled={launchingThread}
-                              onClick={() =>
-                                void launchPredictorThread(
-                                  buildFixtureDebugPrompt(
-                                    hub.league.slug || hub.league.id,
-                                    hub.league.name,
-                                    hub.selectedGameweek,
-                                    [fixture],
-                                  ),
-                                  gt`Fixture debug draft ready`,
-                                )
-                              }
-                            >
-                              <MessageSquarePlusIcon />
-                              <span>
-                                <T>Fix in thread</T>
-                              </span>
-                            </Button>
-                          </div>
+                          {isEditing ? (
+                            <PredictorFixtureInlineControls
+                              fixture={fixture}
+                              aiSuggestion={aiSuggestion}
+                              onClose={() => setEditingFixtureId(null)}
+                              onMutated={() => setRefreshTick((tick) => tick + 1)}
+                            />
+                          ) : null}
                         </div>
                       );
                     })
@@ -969,7 +1096,7 @@ export function TeamsAdminPredictorView(props: TeamsAdminPredictorViewProps) {
                   )}
                 </div>
               </div>
-            ) : (
+            ) : subTab === "slate" ? (
               <PredictorSlateBuilder
                 leagueId={hub.league.slug || hub.league.id}
                 defaultGameweek={hub.nextWeeklyGameweek || hub.selectedGameweek}
@@ -979,6 +1106,16 @@ export function TeamsAdminPredictorView(props: TeamsAdminPredictorViewProps) {
                   setRefreshTick((tick) => tick + 1);
                   setSubTab("fixtures");
                 }}
+              />
+            ) : (
+              <PredictorCustomAiPanel
+                leagueId={hub.league.slug || hub.league.id}
+                season={hub.season}
+                defaultGameweek={hub.nextWeeklyGameweek || hub.selectedGameweek}
+                availableGameweeks={hub.availableGameweeks}
+                roundLabels={hub.roundLabels}
+                fetchedAt={hubState.fetchedAt}
+                onFixtureSaved={() => setRefreshTick((tick) => tick + 1)}
               />
             )}
           </div>

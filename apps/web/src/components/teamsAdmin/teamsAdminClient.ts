@@ -450,6 +450,91 @@ export interface PredictSlatePickerResponse {
   readonly dataNotice?: string | null;
 }
 
+export interface AiFixtureMatch {
+  readonly homeTeam: string;
+  readonly awayTeam: string;
+  readonly competitionName: string;
+  readonly competitionCountry: string;
+  readonly kickoffIso: string | null;
+  readonly kickoffTime: number | null;
+  readonly homeOdds: number | null;
+  readonly drawOdds: number | null;
+  readonly awayOdds: number | null;
+  readonly points: {
+    readonly home: number;
+    readonly draw: number;
+    readonly away: number;
+  } | null;
+  readonly bookmaker: string | null;
+  readonly sourceUrl: string | null;
+  readonly notes: string;
+}
+
+export interface AiLookupFixturesResponse {
+  readonly summary: string;
+  readonly matches: ReadonlyArray<AiFixtureMatch>;
+  readonly checkedAt: number;
+  readonly durationMs: number;
+  readonly engine: string;
+}
+
+export interface AiFixtureResultSuggestion {
+  readonly fixtureId: number;
+  readonly homeScore: number | null;
+  readonly awayScore: number | null;
+  readonly status: "FT" | "AET" | "PEN" | "LIVE" | "NS" | "UNKNOWN";
+  readonly confidence: "high" | "medium" | "low";
+  readonly sourceName: string | null;
+  readonly sourceUrl: string | null;
+  readonly notes: string;
+}
+
+export interface AiLookupResultsResponse {
+  readonly summary: string;
+  readonly results: ReadonlyArray<AiFixtureResultSuggestion>;
+  readonly checkedAt: number;
+  readonly durationMs: number;
+  readonly engine: string;
+}
+
+export interface CustomFixtureOddsInput {
+  readonly home: number;
+  readonly draw: number;
+  readonly away: number;
+  readonly bookmaker?: string | undefined;
+}
+
+export interface SaveCustomFixtureResponse {
+  readonly saved: boolean;
+  readonly fixtureId: number;
+  readonly leagueId: string;
+  readonly season: number;
+  readonly gameweek: number;
+  readonly difficultyPoints: {
+    readonly home: number;
+    readonly draw: number;
+    readonly away: number;
+  };
+  readonly odds: CustomFixtureOddsInput | null;
+}
+
+export interface SettleFixtureResultResponse {
+  readonly settled: boolean;
+  readonly fixtureId: number;
+  readonly homeScore: number;
+  readonly awayScore: number;
+  readonly status: string;
+  readonly resultPoints: number | null;
+  readonly exactPoints: number | null;
+}
+
+export interface OverrideFixtureResponse {
+  readonly updated?: boolean;
+  readonly deleted?: boolean;
+  readonly fixtureId: number;
+  readonly kickoffTime?: number;
+}
+
 interface RequestOptions {
   readonly method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | undefined;
   readonly searchParams?: Record<string, string> | undefined;
@@ -506,7 +591,7 @@ async function fetchLocalBridge(pathname: string, options?: RequestOptions): Pro
 }
 
 async function authenticatedFetch(pathname: string, options?: RequestOptions): Promise<Response> {
-  if (useLocalBridge) {
+  if (useLocalBridge || pathname.startsWith("/api/256teams-admin/ai/")) {
     return fetchLocalBridge(pathname, options);
   }
 
@@ -976,5 +1061,93 @@ export const teamsAdminClient = {
     requestJson<{ readonly removed?: boolean }>(
       `/api/256teams-admin/predict/leagues/${leagueId}/members/${memberId}`,
       { method: "DELETE" },
+    ),
+
+  aiLookupFixtures: (
+    body: {
+      readonly query: string;
+      readonly roundLabel?: string | undefined;
+      readonly maxMatches?: number | undefined;
+    },
+    signal?: AbortSignal,
+  ) =>
+    requestJson<AiLookupFixturesResponse>("/api/256teams-admin/ai/lookup-fixtures", {
+      method: "POST",
+      body,
+      signal,
+    }),
+
+  aiLookupResults: (
+    body: {
+      readonly fixtures: ReadonlyArray<{
+        readonly fixtureId: number;
+        readonly homeTeam: string;
+        readonly awayTeam: string;
+        readonly competitionName?: string | undefined;
+        readonly kickoffTime?: number | undefined;
+      }>;
+    },
+    signal?: AbortSignal,
+  ) =>
+    requestJson<AiLookupResultsResponse>("/api/256teams-admin/ai/lookup-results", {
+      method: "POST",
+      body,
+      signal,
+    }),
+
+  saveCustomFixture: (body: {
+    readonly leagueId?: string | undefined;
+    readonly season?: number | undefined;
+    readonly gameweek: number;
+    readonly fixtureId?: number | undefined;
+    readonly homeTeam: string;
+    readonly awayTeam: string;
+    readonly competitionName: string;
+    readonly competitionCountry?: string | undefined;
+    readonly homeBadgeUrl?: string | null | undefined;
+    readonly awayBadgeUrl?: string | null | undefined;
+    readonly kickoffTime: number;
+    readonly title?: string | undefined;
+    readonly odds?: CustomFixtureOddsInput | null | undefined;
+    readonly commandId: string;
+    readonly reason?: string | undefined;
+  }) =>
+    requestJson<SaveCustomFixtureResponse>("/api/256teams-admin/proxy/predictor/custom-fixtures", {
+      method: "POST",
+      body,
+    }),
+
+  settleFixtureResult: (
+    fixtureId: number,
+    body: {
+      readonly homeScore: number;
+      readonly awayScore: number;
+      readonly status?: "FT" | "AET" | "PEN" | undefined;
+      readonly commandId: string;
+      readonly reason?: string | undefined;
+    },
+  ) =>
+    requestJson<SettleFixtureResultResponse>(
+      `/api/256teams-admin/proxy/predictor/custom-fixtures/${fixtureId}/result`,
+      { method: "POST", body },
+    ),
+
+  overrideFixture: (
+    fixtureId: number,
+    body: {
+      readonly operation?: "update" | "delete" | undefined;
+      readonly kickoffTime?: number | undefined;
+      readonly lockAction?: "lock" | "unlock" | undefined;
+      readonly homeTeam?: string | undefined;
+      readonly awayTeam?: string | undefined;
+      readonly competitionName?: string | undefined;
+      readonly odds?: CustomFixtureOddsInput | null | undefined;
+      readonly commandId: string;
+      readonly reason?: string | undefined;
+    },
+  ) =>
+    requestJson<OverrideFixtureResponse>(
+      `/api/256teams-admin/proxy/predictor/custom-fixtures/${fixtureId}/override`,
+      { method: "POST", body },
     ),
 };

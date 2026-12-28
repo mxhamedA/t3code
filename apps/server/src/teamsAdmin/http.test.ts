@@ -64,6 +64,15 @@ describe("teamsAdmin http helpers", () => {
     expect(validateTeamsAdminProxyPath("card-designs/player-ronaldo-9")).toBe(
       "card-designs/player-ronaldo-9",
     );
+    expect(validateTeamsAdminProxyPath("predictor/custom-fixtures")).toBe(
+      "predictor/custom-fixtures",
+    );
+    expect(validateTeamsAdminProxyPath("predictor/custom-fixtures/900000001/result")).toBe(
+      "predictor/custom-fixtures/900000001/result",
+    );
+    expect(validateTeamsAdminProxyPath("predictor/custom-fixtures/900000001/override")).toBe(
+      "predictor/custom-fixtures/900000001/override",
+    );
 
     expect(validateTeamsAdminProxyPath("")).toBeNull();
     expect(validateTeamsAdminProxyPath("../challenge/login")).toBeNull();
@@ -71,6 +80,8 @@ describe("teamsAdmin http helpers", () => {
     expect(validateTeamsAdminProxyPath("feedback/not-a-uuid")).toBeNull();
     expect(validateTeamsAdminProxyPath(`accounts/${uuid}/unknown`)).toBeNull();
     expect(validateTeamsAdminProxyPath("overview?foo=bar")).toBeNull();
+    expect(validateTeamsAdminProxyPath("predictor/custom-fixtures/abc/result")).toBeNull();
+    expect(validateTeamsAdminProxyPath("predictor/custom-fixtures/900000001/delete")).toBeNull();
   });
 
   it("validates predictor proxy paths and blocks destructive league deletes", () => {

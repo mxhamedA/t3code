@@ -40,6 +40,8 @@ const ALLOWED_PROXY_PATTERNS: ReadonlyArray<RegExp> = [
   /^username-rules$/,
   /^history$/,
   /^card-designs\/player-[a-z0-9-]+$/i,
+  /^predictor\/custom-fixtures$/,
+  /^predictor\/custom-fixtures\/\d+\/(?:result|override)$/,
 ];
 
 const ALLOWED_PREDICT_PATTERNS: ReadonlyArray<RegExp> = [

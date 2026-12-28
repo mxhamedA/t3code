@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
@@ -17,8 +18,13 @@ const SESSION_FILE = NodePath.join(STATE_DIR, "256teams-admin-session.json");
 const BRIDGE_TOKEN_FILE = NodePath.join(STATE_DIR, "bridge-token");
 const PROXY_PREFIX = "/api/256teams-admin/proxy/";
 const PREDICT_PREFIX = "/api/256teams-admin/predict/";
+const AI_LOOKUP_FIXTURES_PATH = "/api/256teams-admin/ai/lookup-fixtures";
+const AI_LOOKUP_RESULTS_PATH = "/api/256teams-admin/ai/lookup-results";
+const AI_MAX_CONCURRENT = 2;
+const AI_TIMEOUT_MS = 90_000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
+let activeAiJobs = 0;
 
 const ALLOWED_ORIGINS = [
   /^t3code(?:-[a-z]+)?:\/*app$/i,
@@ -39,6 +45,8 @@ const ALLOWED_PROXY_PATTERNS = [
   /^username-rules$/,
   /^history$/,
   /^card-designs\/player-[a-z0-9-]+$/i,
+  /^predictor\/custom-fixtures$/,
+  /^predictor\/custom-fixtures\/\d+\/(?:result|override)$/,
 ];
 
 const ALLOWED_PREDICT_PATTERNS = [
@@ -227,6 +235,220 @@ function extractError(payload, fallback) {
     ? payload.error.trim()
     : fallback;
 }
+
+function outcomePointsFromDecimalOdds(value) {
+  const odd = Number(value);
+  return Number.isFinite(odd) && odd > 1.01 && odd <= 250
+    ? Math.min(999, Math.max(3, Math.round(odd * 2)))
+    : null;
+}
+
+function sanitizeHttpsUrl(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 300) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+const IS_WINDOWS = NodePath.sep === "\\";
+
+function resolveCodexBinary() {
+  const configured = String(process.env.TEAMS256_CODEX_BIN || "").trim();
+  if (configured && NodeFS.existsSync(configured)) return configured;
+  if (IS_WINDOWS) {
+    const appDataCmd = NodePath.join(process.env.APPDATA || "", "npm", "codex.cmd");
+    if (NodeFS.existsSync(appDataCmd)) return appDataCmd;
+    return "codex.cmd";
+  }
+  return "codex";
+}
+
+async function runCodexStructuredSearch(schema, prompt) {
+  if (activeAiJobs >= AI_MAX_CONCURRENT) {
+    const err = new Error(
+      "Another AI lookup is already running. Wait a few seconds and try again.",
+    );
+    err.statusCode = 429;
+    throw err;
+  }
+  activeAiJobs += 1;
+  const startedAt = Date.now();
+  const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "teams256-ai-"));
+  const schemaPath = NodePath.join(tmpDir, "schema.json");
+  const outPath = NodePath.join(tmpDir, "out.json");
+  try {
+    NodeFS.writeFileSync(schemaPath, JSON.stringify(schema), "utf8");
+    const codexBin = resolveCodexBinary();
+    const codexArgs = [
+      "exec",
+      "--web-search",
+      "live",
+      "-s",
+      "read-only",
+      "--ephemeral",
+      "--skip-git-repo-check",
+      "--ignore-user-config",
+      "--effort",
+      "low",
+      "-c",
+      'approval_policy="never"',
+      "--output-schema",
+      schemaPath,
+      "-o",
+      outPath,
+      "-",
+    ];
+    const command = IS_WINDOWS ? process.env.ComSpec || "cmd.exe" : codexBin;
+    const args = IS_WINDOWS ? ["/d", "/s", "/c", codexBin, ...codexArgs] : codexArgs;
+
+    const result = await new Promise((resolve, reject) => {
+      const child = NodeChildProcess.spawn(command, args, {
+        cwd: tmpDir,
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let stderr = "";
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          child.kill();
+        } catch {}
+        const timeoutErr = new Error("AI web lookup timed out after 90 seconds.");
+        timeoutErr.statusCode = 504;
+        reject(timeoutErr);
+      }, AI_TIMEOUT_MS);
+
+      child.stderr.on("data", (chunk) => {
+        if (stderr.length < 8000) stderr += chunk.toString("utf8");
+      });
+      child.on("error", (spawnError) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const err = new Error(`Could not start local Codex CLI (${spawnError.message}).`);
+        err.statusCode = 503;
+        reject(err);
+      });
+      child.on("close", (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ code, stderr });
+      });
+      child.stdin.end(prompt);
+    });
+
+    const outText = NodeFS.existsSync(outPath) ? NodeFS.readFileSync(outPath, "utf8").trim() : "";
+    if (result.code !== 0 || !outText) {
+      const detail = result.stderr
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith("ERROR:"))
+        .at(-1);
+      const err = new Error(detail || "Local AI lookup failed to return structured data.");
+      err.statusCode = 502;
+      throw err;
+    }
+    const parsed = parseJsonObject(outText);
+    if (!parsed) {
+      const err = new Error("Local AI lookup returned malformed JSON.");
+      err.statusCode = 502;
+      throw err;
+    }
+    return { data: parsed, durationMs: Date.now() - startedAt };
+  } finally {
+    activeAiJobs = Math.max(0, activeAiJobs - 1);
+    try {
+      NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+const AI_FIXTURES_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["summary", "matches"],
+  properties: {
+    summary: { type: "string" },
+    matches: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: [
+          "homeTeam",
+          "awayTeam",
+          "competitionName",
+          "competitionCountry",
+          "kickoffIso",
+          "homeOdds",
+          "drawOdds",
+          "awayOdds",
+          "bookmaker",
+          "sourceUrl",
+          "notes",
+        ],
+        properties: {
+          homeTeam: { type: "string" },
+          awayTeam: { type: "string" },
+          competitionName: { type: "string" },
+          competitionCountry: { type: "string" },
+          kickoffIso: { type: ["string", "null"] },
+          homeOdds: { type: ["number", "null"] },
+          drawOdds: { type: ["number", "null"] },
+          awayOdds: { type: ["number", "null"] },
+          bookmaker: { type: ["string", "null"] },
+          sourceUrl: { type: ["string", "null"] },
+          notes: { type: "string" },
+        },
+      },
+    },
+  },
+};
+
+const AI_RESULTS_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["summary", "results"],
+  properties: {
+    summary: { type: "string" },
+    results: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: [
+          "fixtureId",
+          "homeScore",
+          "awayScore",
+          "status",
+          "confidence",
+          "sourceName",
+          "sourceUrl",
+          "notes",
+        ],
+        properties: {
+          fixtureId: { type: "integer" },
+          homeScore: { type: ["integer", "null"] },
+          awayScore: { type: ["integer", "null"] },
+          status: { type: "string", enum: ["FT", "AET", "PEN", "LIVE", "NS", "UNKNOWN"] },
+          confidence: { type: "string", enum: ["high", "medium", "low"] },
+          sourceName: { type: ["string", "null"] },
+          sourceUrl: { type: ["string", "null"] },
+          notes: { type: "string" },
+        },
+      },
+    },
+  },
+};
 
 async function readRequestBody(req) {
   const chunks = [];
@@ -452,6 +674,247 @@ async function handleRequest(req, res) {
     }
     clearStoredSession();
     sendJson(res, 200, { authenticated: false }, originHeader);
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === AI_LOOKUP_FIXTURES_PATH) {
+    const body = parseJsonObject(await readRequestBody(req));
+    const query = typeof body?.query === "string" ? body.query.trim().slice(0, 300) : "";
+    if (query.length < 2) {
+      sendJson(res, 400, { error: "Enter a match, league, or event to search for." }, originHeader);
+      return;
+    }
+    const maxMatches = Math.min(12, Math.max(1, Number(body?.maxMatches) || 6));
+    const roundLabel =
+      typeof body?.roundLabel === "string" ? body.roundLabel.trim().slice(0, 60) : "";
+    const todayIso = new Date().toISOString();
+    const prompt = [
+      `You are a live football fixture and bookmaker odds researcher for 256teams Predictor.`,
+      `Current UTC date/time: ${todayIso}.`,
+      roundLabel ? `Target predictor round: ${roundLabel}.` : "",
+      `User query: ${query}`,
+      `Search live web sources for up to ${maxMatches} matching upcoming or requested matches.`,
+      `For each match, find the exact home team, away team, competition name, country, verified UTC ISO-8601 kickoff timestamp (e.g. 2026-12-30T19:00:00Z), and live UK/international bookmaker 1X2 decimal odds (homeOdds, drawOdds, awayOdds) + bookmaker name + sourceUrl.`,
+      `Important rules:`,
+      `- NEVER invent or guess odds, teams, or kickoff dates. If bookmaker 1X2 odds are not listed yet (common for smaller events like Baller League until matchday), set homeOdds/drawOdds/awayOdds to null and explain briefly in notes.`,
+      `- Convert fractional odds (e.g. 6/4 -> 2.50) or American odds to decimal odds.`,
+      `- Return strict JSON matching the provided schema.`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    try {
+      const { data, durationMs } = await runCodexStructuredSearch(AI_FIXTURES_SCHEMA, prompt);
+      const rawMatches = Array.isArray(data.matches) ? data.matches.slice(0, maxMatches) : [];
+      const matches = rawMatches
+        .map((item) => {
+          const homeTeam =
+            typeof item?.homeTeam === "string" ? item.homeTeam.trim().slice(0, 100) : "";
+          const awayTeam =
+            typeof item?.awayTeam === "string" ? item.awayTeam.trim().slice(0, 100) : "";
+          if (!homeTeam || !awayTeam || homeTeam.toLowerCase() === awayTeam.toLowerCase())
+            return null;
+          const kickoffMs =
+            typeof item?.kickoffIso === "string" && item.kickoffIso.trim()
+              ? Date.parse(item.kickoffIso.trim())
+              : Number.NaN;
+          const homeOdds =
+            Number.isFinite(Number(item?.homeOdds)) && Number(item.homeOdds) > 1.01
+              ? Number(Number(item.homeOdds).toFixed(2))
+              : null;
+          const drawOdds =
+            Number.isFinite(Number(item?.drawOdds)) && Number(item.drawOdds) > 1.01
+              ? Number(Number(item.drawOdds).toFixed(2))
+              : null;
+          const awayOdds =
+            Number.isFinite(Number(item?.awayOdds)) && Number(item.awayOdds) > 1.01
+              ? Number(Number(item.awayOdds).toFixed(2))
+              : null;
+          const hasCompleteOdds = homeOdds !== null && drawOdds !== null && awayOdds !== null;
+          return {
+            homeTeam,
+            awayTeam,
+            competitionName:
+              typeof item?.competitionName === "string" && item.competitionName.trim()
+                ? item.competitionName.trim().slice(0, 100)
+                : "Custom Match",
+            competitionCountry:
+              typeof item?.competitionCountry === "string" && item.competitionCountry.trim()
+                ? item.competitionCountry.trim().slice(0, 80)
+                : "Custom",
+            kickoffIso: Number.isFinite(kickoffMs) ? new Date(kickoffMs).toISOString() : null,
+            kickoffTime: Number.isFinite(kickoffMs) ? kickoffMs : null,
+            homeOdds,
+            drawOdds,
+            awayOdds,
+            points: hasCompleteOdds
+              ? {
+                  home: outcomePointsFromDecimalOdds(homeOdds),
+                  draw: outcomePointsFromDecimalOdds(drawOdds),
+                  away: outcomePointsFromDecimalOdds(awayOdds),
+                }
+              : null,
+            bookmaker:
+              typeof item?.bookmaker === "string" && item.bookmaker.trim()
+                ? item.bookmaker.trim().slice(0, 100)
+                : null,
+            sourceUrl: sanitizeHttpsUrl(item?.sourceUrl),
+            notes: typeof item?.notes === "string" ? item.notes.trim().slice(0, 300) : "",
+          };
+        })
+        .filter(Boolean);
+      sendJson(
+        res,
+        200,
+        {
+          summary: typeof data.summary === "string" ? data.summary.trim().slice(0, 800) : "",
+          matches,
+          checkedAt: Date.now(),
+          durationMs,
+          engine: "codex-live-search",
+        },
+        originHeader,
+      );
+    } catch (error) {
+      const statusCode =
+        error &&
+        typeof error === "object" &&
+        "statusCode" in error &&
+        typeof error.statusCode === "number"
+          ? error.statusCode
+          : 502;
+      sendJson(
+        res,
+        statusCode,
+        { error: error instanceof Error ? error.message : "AI fixture lookup failed." },
+        originHeader,
+      );
+    }
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === AI_LOOKUP_RESULTS_PATH) {
+    const body = parseJsonObject(await readRequestBody(req));
+    const rawFixtures = Array.isArray(body?.fixtures) ? body.fixtures.slice(0, 12) : [];
+    const fixtures = rawFixtures
+      .map((item) => {
+        const fixtureId = Number(item?.fixtureId);
+        const homeTeam =
+          typeof item?.homeTeam === "string" ? item.homeTeam.trim().slice(0, 100) : "";
+        const awayTeam =
+          typeof item?.awayTeam === "string" ? item.awayTeam.trim().slice(0, 100) : "";
+        if (!Number.isSafeInteger(fixtureId) || fixtureId <= 0 || !homeTeam || !awayTeam)
+          return null;
+        return {
+          fixtureId,
+          homeTeam,
+          awayTeam,
+          competitionName:
+            typeof item?.competitionName === "string"
+              ? item.competitionName.trim().slice(0, 100)
+              : "",
+          kickoffIso:
+            Number.isFinite(Number(item?.kickoffTime)) && Number(item.kickoffTime) > 0
+              ? new Date(Number(item.kickoffTime)).toISOString()
+              : null,
+        };
+      })
+      .filter(Boolean);
+    if (fixtures.length === 0) {
+      sendJson(
+        res,
+        400,
+        { error: "Provide at least 1 fixture to check results for." },
+        originHeader,
+      );
+      return;
+    }
+    const prompt = [
+      `You are a live football result verifier for 256teams Predictor.`,
+      `Current UTC date/time: ${new Date().toISOString()}.`,
+      `Check live web sources for the confirmed final scores of these exact fixtures:`,
+      ...fixtures.map(
+        (f) =>
+          `- fixtureId=${f.fixtureId}: ${f.homeTeam} vs ${f.awayTeam}${f.competitionName ? ` (${f.competitionName})` : ""}${f.kickoffIso ? ` kickoff=${f.kickoffIso}` : ""}`,
+      ),
+      `Important rules:`,
+      `- ONLY return status "FT", "AET", or "PEN" with integer homeScore & awayScore when you have verified the finished full-time score from a reliable live source.`,
+      `- If a match has not started ("NS"), is still in progress ("LIVE"), or cannot be verified ("UNKNOWN"), set homeScore and awayScore to null unless live score is clearly known, and set confidence accordingly.`,
+      `- NEVER guess scores.`,
+      `- Return strict JSON matching the provided schema, preserving exact fixtureId values.`,
+    ].join("\n");
+    try {
+      const { data, durationMs } = await runCodexStructuredSearch(AI_RESULTS_SCHEMA, prompt);
+      const allowedIds = new Set(fixtures.map((f) => f.fixtureId));
+      const results = (Array.isArray(data.results) ? data.results : [])
+        .map((item) => {
+          const fixtureId = Number(item?.fixtureId);
+          if (!allowedIds.has(fixtureId)) return null;
+          const homeScore =
+            item?.homeScore !== null &&
+            item?.homeScore !== undefined &&
+            Number.isSafeInteger(Number(item.homeScore)) &&
+            Number(item.homeScore) >= 0 &&
+            Number(item.homeScore) <= 25
+              ? Number(item.homeScore)
+              : null;
+          const awayScore =
+            item?.awayScore !== null &&
+            item?.awayScore !== undefined &&
+            Number.isSafeInteger(Number(item.awayScore)) &&
+            Number(item.awayScore) >= 0 &&
+            Number(item.awayScore) <= 25
+              ? Number(item.awayScore)
+              : null;
+          const status = ["FT", "AET", "PEN", "LIVE", "NS", "UNKNOWN"].includes(
+            String(item?.status),
+          )
+            ? String(item.status)
+            : "UNKNOWN";
+          const confidence = ["high", "medium", "low"].includes(String(item?.confidence))
+            ? String(item.confidence)
+            : "low";
+          return {
+            fixtureId,
+            homeScore,
+            awayScore,
+            status,
+            confidence,
+            sourceName:
+              typeof item?.sourceName === "string" && item.sourceName.trim()
+                ? item.sourceName.trim().slice(0, 100)
+                : null,
+            sourceUrl: sanitizeHttpsUrl(item?.sourceUrl),
+            notes: typeof item?.notes === "string" ? item.notes.trim().slice(0, 300) : "",
+          };
+        })
+        .filter(Boolean);
+      sendJson(
+        res,
+        200,
+        {
+          summary: typeof data.summary === "string" ? data.summary.trim().slice(0, 800) : "",
+          results,
+          checkedAt: Date.now(),
+          durationMs,
+          engine: "codex-live-search",
+        },
+        originHeader,
+      );
+    } catch (error) {
+      const statusCode =
+        error &&
+        typeof error === "object" &&
+        "statusCode" in error &&
+        typeof error.statusCode === "number"
+          ? error.statusCode
+          : 502;
+      sendJson(
+        res,
+        statusCode,
+        { error: error instanceof Error ? error.message : "AI result verification failed." },
+        originHeader,
+      );
+    }
     return;
   }
 
