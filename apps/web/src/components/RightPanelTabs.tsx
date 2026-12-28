@@ -2,8 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
-  preloadPullRequestDetailPanel,
   preloadRightPanelSurface,
+  preloadTeamsAdminPanel,
   preloadThreadPullRequestsPanel,
 } from "./chat/rightPanelSurfacePreload";
 import type { MessageResolver } from "../i18n/messages";
@@ -44,6 +44,7 @@ import {
   Globe2,
   MessagesSquare,
   Plus,
+  ShieldCheck,
   TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
@@ -212,7 +213,7 @@ const SURFACE_DISABLED_REASONS = {
   terminal: msg("Terminal surfaces are only available from a project thread."),
   files: msg("Files are only available when a project is open."),
   diff: msg("Diff is only available for server threads in Git repositories."),
-  pullRequest: msg("This thread's branch has no pull request yet."),
+  pullRequest: msg("256teams Admin is available from any thread."),
   pullRequests: msg("This thread has no linked items."),
   device: msg("Devices are only available from a thread."),
   subagents: msg("This thread has no subagents yet."),
@@ -240,7 +241,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
   terminal: msg("Available when a project is open."),
   files: msg("Available when a project is open."),
   diff: msg("Available for Git repositories."),
-  pullRequest: msg("No pull request on this branch yet."),
+  pullRequest: msg("Available from any thread."),
   pullRequests: msg("No linked items available."),
   device: msg("Available from a thread."),
   subagents: msg("No subagents in this thread yet."),
@@ -421,12 +422,12 @@ function RightPanelEmptyState(props: {
       onClick: props.onAddDiff,
     },
     {
-      label: msg("Pull request"),
-      icon: PullRequestGlyph.pullRequest,
+      label: msg("256teams Admin"),
+      icon: ShieldCheck,
       shortcut: "P",
       available: props.pullRequestAvailable,
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.pullRequest),
-      onPreload: preloadPullRequestDetailPanel,
+      onPreload: preloadTeamsAdminPanel,
       onClick: props.onAddPullRequest,
     },
     {
@@ -672,6 +673,8 @@ function surfaceTitle(
       return `#${surface.number}`;
     case "pull-requests":
       return resolve(msg("Linked items"));
+    case "teams-admin":
+      return resolve(msg("256teams Admin"));
     case "subagents":
       return resolve(msg("Subagents"));
     case "issue":
@@ -776,6 +779,8 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
+    case "teams-admin":
+      return <ShieldCheck className="size-3 shrink-0" />;
     case "subagents":
       return (
         <>
@@ -1405,12 +1410,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       onClick: props.onAddDiff,
     },
     {
-      label: msg("Pull request"),
-      icon: PullRequestGlyph.pullRequest,
+      label: msg("256teams Admin"),
+      icon: ShieldCheck,
       shortcut: "P",
       available: props.pullRequestAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.pullRequest),
-      onPreload: preloadPullRequestDetailPanel,
+      onPreload: preloadTeamsAdminPanel,
       onClick: props.onAddPullRequest,
     },
     {

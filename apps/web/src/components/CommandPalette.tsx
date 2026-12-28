@@ -79,6 +79,7 @@ import {
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
+  ShieldCheckIcon,
   MonitorIcon,
   PinIcon,
   PinOffIcon,
@@ -303,7 +304,6 @@ import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-gro
 import { projectHasReadyProvider } from "@t3tools/client-runtime/state/new-thread-project";
 import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
-import { readPullRequestListPreferences } from "~/components/pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
 import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -1789,6 +1789,16 @@ function OpenCommandPaletteDialog(props: {
 
   if (activeThread != null) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:open-teams-admin-panel",
+      searchTerms: ["256teams", "admin", "feedback", "players", "moderation", "audit", "panel"],
+      title: gt`Open 256teams Admin panel`,
+      icon: <ShieldCheckIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useRightPanelStore.getState().open(threadRef, "teams-admin");
+      },
+    });
     const hasSubagents =
       activeThread.pendingBackgroundTasks.some((task) => task.kind === "subagent") ||
       (activeThread.runningSubagentCount ?? 0) > 0 ||
@@ -1967,33 +1977,16 @@ function OpenCommandPaletteDialog(props: {
     run: () => updateClientSettings({ boringSidebarEnabled: !boringSidebarEnabled }),
   });
 
-  if (environments.some((environment) => environment.serverConfig !== null)) {
-    actionItems.push({
-      kind: "action",
-      value: "action:pull-requests",
-      searchTerms: [
-        ...new Set(
-          sourceControlClients.definitions.flatMap((definition) => {
-            const shortLabel = definition.changeRequest.shortLabel.toLowerCase();
-            return [
-              definition.changeRequest.plural,
-              `${shortLabel}s`,
-              shortLabel,
-              ...definition.label.toLowerCase().split(/[^a-z0-9]+/u),
-            ].filter(Boolean);
-          }),
-        ),
-        "review",
-        "merge",
-        "branch",
-      ],
-      title: gt`Open pull requests`,
-      icon: <PullRequestGlyph.pullRequest className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        await navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
-      },
-    });
-  }
+  actionItems.push({
+    kind: "action",
+    value: "action:pull-requests",
+    searchTerms: ["256teams", "admin", "feedback", "players", "moderation", "audit", "dashboard"],
+    title: gt`Open 256teams Admin & Feedback`,
+    icon: <ShieldCheckIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/pull-requests", search: { involvement: "all", state: "open" } });
+    },
+  });
 
   if (
     environments.some(

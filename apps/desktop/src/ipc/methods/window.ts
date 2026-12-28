@@ -420,6 +420,99 @@ export const openExternal = DesktopIpc.makeIpcMethod({
   }),
 });
 
+const TEAMS_ADMIN_COOKIE_NAME = "__Host-world256_session";
+const TEAMS_ADMIN_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const TEAMS_ADMIN_DEFAULT_ORIGIN = "https://www.256teams.com";
+
+export const signInTeamsAdmin = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SIGN_IN_TEAMS_ADMIN_CHANNEL,
+  payload: Schema.UndefinedOr(Schema.String),
+  result: Schema.NullOr(Schema.String),
+  handler: Effect.fn("desktop.ipc.window.signInTeamsAdmin")(function* (rawBaseUrl) {
+    let origin = TEAMS_ADMIN_DEFAULT_ORIGIN;
+    if (rawBaseUrl !== undefined && rawBaseUrl.trim().length > 0) {
+      const parsed = URL.parse(rawBaseUrl.trim());
+      if (
+        parsed &&
+        (parsed.protocol === "https:" ||
+          parsed.hostname === "127.0.0.1" ||
+          parsed.hostname === "localhost")
+      ) {
+        origin = parsed.origin;
+      }
+    }
+    const owner = yield* (yield* ElectronWindow.ElectronWindow).focusedMainOrFirst;
+    return yield* Effect.promise(
+      () =>
+        new Promise<string | null>((resolve) => {
+          const partition = "persist:teams256-admin-auth";
+          const authSession = Electron.session.fromPartition(partition);
+          let settled = false;
+          let authWindow: Electron.BrowserWindow | null = null;
+          const finish = (token: string | null) => {
+            if (settled) return;
+            settled = true;
+            authSession.cookies.removeListener("changed", onCookieChanged);
+            if (authWindow && !authWindow.isDestroyed()) {
+              authWindow.close();
+            }
+            resolve(token);
+          };
+          const checkCookies = async () => {
+            if (settled) return;
+            const cookies = await authSession.cookies.get({
+              url: origin,
+              name: TEAMS_ADMIN_COOKIE_NAME,
+            });
+            const match = cookies.find((cookie) => TEAMS_ADMIN_TOKEN_PATTERN.test(cookie.value));
+            if (match) finish(match.value);
+          };
+          const onCookieChanged = (
+            _event: Electron.Event,
+            cookie: Electron.Cookie,
+            _cause: string,
+            removed: boolean,
+          ) => {
+            if (
+              !removed &&
+              cookie.name === TEAMS_ADMIN_COOKIE_NAME &&
+              TEAMS_ADMIN_TOKEN_PATTERN.test(cookie.value)
+            ) {
+              finish(cookie.value);
+            }
+          };
+
+          void authSession.cookies
+            .remove(origin, TEAMS_ADMIN_COOKIE_NAME)
+            .catch(() => undefined)
+            .finally(() => {
+              if (settled) return;
+              authSession.cookies.on("changed", onCookieChanged);
+              authWindow = new Electron.BrowserWindow({
+                width: 500,
+                height: 680,
+                title: "Sign in to 256teams Admin",
+                ...(Option.isSome(owner) ? { parent: owner.value } : {}),
+                modal: false,
+                autoHideMenuBar: true,
+                webPreferences: {
+                  partition,
+                  contextIsolation: true,
+                  nodeIntegration: false,
+                  sandbox: true,
+                },
+              });
+              authWindow.on("closed", () => finish(null));
+              authWindow.webContents.on("did-navigate", () => {
+                void checkCookies();
+              });
+              void authWindow.loadURL(`${origin}/admin`);
+            });
+        }),
+    );
+  }),
+});
+
 const READ_MEDIA_MAX_BYTES = 256 * 1024 * 1024;
 
 // No URL field: media URLs can carry signed query tokens.

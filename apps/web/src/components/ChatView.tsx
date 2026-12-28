@@ -2946,7 +2946,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProjectCwd,
     onDiffPanelOpen,
   });
-  const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
+  const pullRequestSurfaceAvailable = activeThreadRef !== null;
   const {
     acknowledgeActiveThreadWoke,
     activeBranchMismatchKey,

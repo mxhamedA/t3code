@@ -322,6 +322,7 @@ export function resolveActiveReferenceCopyTarget(
         );
       }
       case "pull-requests":
+      case "teams-admin":
       case "subagents":
       case "device":
       case "terminal":

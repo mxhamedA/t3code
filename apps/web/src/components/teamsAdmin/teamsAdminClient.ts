@@ -1,0 +1,708 @@
+import { readDesktopPrimaryBearerToken } from "~/environments/primary/desktopAuth";
+import { resolvePrimaryEnvironmentHttpUrl } from "~/environments/primary/target";
+import { randomUUID } from "~/lib/utils";
+
+export interface TeamsAdminOwner {
+  readonly id: string;
+  readonly username: string;
+}
+
+export interface TeamsAdminAuthStatus {
+  readonly authenticated: boolean;
+  readonly owner?: TeamsAdminOwner;
+  readonly baseUrl: string;
+  readonly expired?: boolean;
+  readonly error?: string;
+}
+
+export type FeedbackStatus = "new" | "in_progress" | "on_hold" | "done" | "dismissed";
+export type FeedbackFilterStatus = "open" | "all" | FeedbackStatus;
+export type FeedbackPriority = "low" | "normal" | "high" | "urgent";
+export type FeedbackResolutionType = "fixed" | "added" | "answered";
+
+export interface FeedbackReport {
+  readonly id: string;
+  readonly accountId: string | null;
+  readonly submitter: string;
+  readonly category: string;
+  readonly message: string;
+  readonly path: string | null;
+  readonly clientBuild: string | null;
+  readonly cloudflareVersion: string | null;
+  readonly resolutionType: FeedbackResolutionType | null;
+  readonly adminMessage: string | null;
+  readonly createdAt: number;
+  readonly respondedAt: number | null;
+  readonly readAt: number | null;
+  readonly status: FeedbackStatus;
+  readonly priority: FeedbackPriority;
+  readonly internalNote: string;
+  readonly updatedAt: number;
+  readonly version: number;
+  readonly canNotify: boolean;
+  readonly hasScreenshot: boolean;
+}
+
+export interface FeedbackListResponse {
+  readonly reports: ReadonlyArray<FeedbackReport>;
+  readonly total: number;
+  readonly page: number;
+  readonly hasMore: boolean;
+}
+
+export interface DashboardOverviewResponse {
+  readonly totals: {
+    readonly players: number;
+    readonly clubs: number;
+    readonly gems: number;
+    readonly coins: number;
+    readonly members: number;
+    readonly changes: number;
+  };
+  readonly feedback: Readonly<Record<string, number>>;
+  readonly recent: ReadonlyArray<FeedbackReport>;
+  readonly services: {
+    readonly database: boolean;
+    readonly discord: boolean;
+  };
+  readonly checkedAt: number;
+}
+
+export interface AdminClubSummary {
+  readonly id: string;
+  readonly name: string | null;
+  readonly money: number;
+  readonly level: number | null;
+  readonly version: number;
+  readonly updatedAt: number;
+}
+
+export interface AdminAccountSummary {
+  readonly id: string;
+  readonly username: string;
+  readonly email: string | null;
+  readonly createdAt: number;
+  readonly banned: boolean;
+  readonly usernameChangeRequired: boolean;
+  readonly coins: number;
+  readonly gems: number;
+  readonly gemVersion: number;
+  readonly club: AdminClubSummary | null;
+  readonly membership: {
+    readonly plan: string;
+    readonly status?: string;
+    readonly name?: string;
+    readonly active?: boolean;
+    readonly source?: string | null;
+    readonly expiresAt?: number | null;
+  } | null;
+}
+
+export interface AdminAccountModeration {
+  readonly version: number;
+  readonly banned: boolean;
+  readonly banReason: string | null;
+  readonly bannedAt: number | null;
+  readonly renameRequired: boolean;
+  readonly forcedRename: boolean;
+  readonly renameMessage: string | null;
+  readonly requiredAt: number | null;
+  readonly blockedFragment: string | null;
+}
+
+export interface AdminAccountDetail extends Omit<AdminAccountSummary, "membership"> {
+  readonly moderation: AdminAccountModeration;
+  readonly membership: {
+    readonly plan: string;
+    readonly name: string;
+    readonly active: boolean;
+    readonly source: string | null;
+    readonly expiresAt: number | null;
+  };
+  readonly paidMembership: {
+    readonly plan: string;
+    readonly name: string;
+    readonly status: string;
+    readonly active: boolean;
+    readonly expiresAt: number | null;
+  } | null;
+  readonly membershipGrant: {
+    readonly plan: string;
+    readonly name: string;
+    readonly status: string;
+    readonly active: boolean;
+    readonly expiresAt: number | null;
+    readonly version: number;
+  } | null;
+}
+
+export interface AdminAccountListResponse {
+  readonly accounts: ReadonlyArray<AdminAccountSummary>;
+  readonly total: number;
+  readonly page: number;
+  readonly hasMore: boolean;
+}
+
+export interface AdminCardCatalogueItem {
+  readonly id: string;
+  readonly name: string;
+  readonly overall: number;
+  readonly position: string;
+  readonly club: string;
+  readonly icon: boolean;
+  readonly matchday: number | null;
+  readonly image: string | null;
+  readonly owned: number;
+  readonly loanQuantity: number;
+  readonly loanExpiresAt: number | null;
+}
+
+export interface AdminCardCatalogueResponse {
+  readonly cards: ReadonlyArray<AdminCardCatalogueItem>;
+  readonly total: number;
+  readonly page: number;
+  readonly hasMore: boolean;
+  readonly clubVersion: number | null;
+}
+
+export interface AchievementGroupSummary {
+  readonly scope: string;
+  readonly title: string;
+  readonly type: string;
+  readonly competitionKey?: string;
+  readonly teams: ReadonlyArray<{
+    readonly teamId?: string;
+    readonly clubId?: string;
+    readonly teamName: string;
+    readonly objectiveLabel?: string;
+    readonly points: number;
+  }>;
+}
+
+export interface AchievementTeamProgress {
+  readonly teamId?: string;
+  readonly clubId?: string;
+  readonly teamName: string;
+  readonly objectiveLabel?: string;
+  readonly points?: number;
+  readonly complete?: boolean;
+  readonly won?: boolean;
+  readonly adminOverride?: boolean;
+  readonly adminOverrideUpdatedAt?: number;
+  readonly earnedComplete?: boolean;
+}
+
+export interface AchievementProgressResponse {
+  readonly achievement: {
+    readonly title?: string;
+    readonly completed?: number;
+    readonly total?: number;
+    readonly unlocked?: boolean;
+    readonly teams: ReadonlyArray<AchievementTeamProgress>;
+  };
+}
+
+export interface PredictorFixtureItem {
+  readonly id: number;
+  readonly homeTeam: string;
+  readonly awayTeam: string;
+  readonly kickoff: number;
+  readonly finished: number | boolean;
+  readonly actualHome: number | null;
+  readonly actualAway: number | null;
+  readonly home: number | null;
+  readonly away: number | null;
+  readonly points: number | null;
+  readonly category: string | null;
+  readonly submittedAt: number | null;
+}
+
+export interface PredictorStateResponse {
+  readonly member: {
+    readonly username: string;
+    readonly league: string;
+    readonly totalPoints: number;
+  } | null;
+  readonly seasons: ReadonlyArray<number>;
+  readonly season?: number;
+  readonly rounds: ReadonlyArray<{
+    readonly id: number;
+    readonly title: string | null;
+    readonly starts_at: number | null;
+  }>;
+  readonly round?: number;
+  readonly fixtures: ReadonlyArray<PredictorFixtureItem>;
+}
+
+export interface PredictorPreviewPayload {
+  readonly token: string;
+  readonly accountId: string;
+  readonly username: string;
+  readonly league: string;
+  readonly season: number;
+  readonly round: number;
+  readonly fixtureId: number;
+  readonly homeTeam: string;
+  readonly awayTeam: string;
+  readonly actual: { readonly home: number; readonly away: number } | null;
+  readonly before: {
+    readonly home: number;
+    readonly away: number;
+    readonly points: number | null;
+    readonly category: string | null;
+    readonly totalPoints: number;
+  };
+  readonly after: {
+    readonly home: number;
+    readonly away: number;
+    readonly points: number | null;
+    readonly category: string | null;
+    readonly totalPoints: number;
+  };
+}
+
+export interface UsernameRuleItem {
+  readonly id: string;
+  readonly fragment: string;
+  readonly active: boolean;
+  readonly version: number;
+  readonly matchingAccounts: number;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface AuditHistoryEntry {
+  readonly id: string;
+  readonly action: string;
+  readonly targetType: string;
+  readonly targetId: string;
+  readonly reason: string;
+  readonly before: unknown;
+  readonly after: unknown;
+  readonly createdAt: number;
+  readonly actor: string;
+}
+
+export interface AuditHistoryResponse {
+  readonly page: number;
+  readonly hasMore: boolean;
+  readonly entries: ReadonlyArray<AuditHistoryEntry>;
+}
+
+interface RequestOptions {
+  readonly method?: "GET" | "POST" | undefined;
+  readonly searchParams?: Record<string, string> | undefined;
+  readonly body?: unknown;
+  readonly signal?: AbortSignal | undefined;
+}
+
+function isSameOriginBrowserPrimary(): boolean {
+  if (
+    typeof window === "undefined" ||
+    window.desktopBridge !== undefined ||
+    !window.location.origin.startsWith("http")
+  ) {
+    return false;
+  }
+  return new URL(resolvePrimaryEnvironmentHttpUrl("/")).origin === window.location.origin;
+}
+
+async function authenticatedFetch(pathname: string, options?: RequestOptions): Promise<Response> {
+  const url = resolvePrimaryEnvironmentHttpUrl(pathname, options?.searchParams);
+  const headers = new Headers();
+  if (options?.body !== undefined) {
+    headers.set("Content-Type", "application/json");
+  }
+  const sameOrigin = isSameOriginBrowserPrimary();
+  if (!sameOrigin) {
+    const bearer = await readDesktopPrimaryBearerToken();
+    if (bearer) {
+      headers.set("Authorization", `Bearer ${bearer}`);
+    }
+  }
+  return fetch(url, {
+    method: options?.method ?? "GET",
+    headers,
+    credentials: sameOrigin ? "include" : "omit",
+    ...(options?.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+    ...(options?.signal ? { signal: options.signal } : {}),
+  });
+}
+
+async function requestJson<T>(pathname: string, options?: RequestOptions): Promise<T> {
+  const response = await authenticatedFetch(pathname, options);
+  const text = await response.text();
+  let parsed: unknown = null;
+  if (text.length > 0) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+  }
+  if (!response.ok) {
+    const errorMessage =
+      parsed !== null &&
+      typeof parsed === "object" &&
+      "error" in parsed &&
+      typeof (parsed as { error?: unknown }).error === "string"
+        ? (parsed as { error: string }).error
+        : `Request failed (HTTP ${response.status}).`;
+    throw new Error(errorMessage);
+  }
+  return parsed as T;
+}
+
+export function newCommandId(): string {
+  return randomUUID();
+}
+
+export function achievementTeamKey(team: {
+  readonly teamId?: string;
+  readonly clubId?: string;
+  readonly teamName: string;
+}): string {
+  return team.teamId || team.clubId || team.teamName;
+}
+
+export function formatRelativeTime(timestamp: number | null | undefined): string {
+  if (!timestamp) return "-";
+  const diffMs = Date.now() - timestamp;
+  const absSeconds = Math.floor(Math.abs(diffMs) / 1000);
+  if (absSeconds < 60) return diffMs >= 0 ? "just now" : "in <1m";
+  const absMinutes = Math.floor(absSeconds / 60);
+  if (absMinutes < 60) return diffMs >= 0 ? `${absMinutes}m ago` : `in ${absMinutes}m`;
+  const absHours = Math.floor(absMinutes / 60);
+  if (absHours < 24) return diffMs >= 0 ? `${absHours}h ago` : `in ${absHours}h`;
+  const absDays = Math.floor(absHours / 24);
+  if (absDays < 30) return diffMs >= 0 ? `${absDays}d ago` : `in ${absDays}d`;
+  return new Date(timestamp).toLocaleDateString();
+}
+
+export function formatShortDateTime(timestamp: number | null | undefined): string {
+  if (!timestamp) return "-";
+  return new Date(timestamp).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function formatCompactNumber(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "0";
+  return value.toLocaleString();
+}
+
+export const teamsAdminClient = {
+  getAuthStatus: (signal?: AbortSignal) =>
+    requestJson<TeamsAdminAuthStatus>("/api/256teams-admin/auth/status", { signal }),
+
+  loginWithPassword: (input: {
+    readonly identifier: string;
+    readonly password: string;
+    readonly baseUrl?: string | undefined;
+  }) =>
+    requestJson<TeamsAdminAuthStatus>("/api/256teams-admin/auth/login", {
+      method: "POST",
+      body: input,
+    }),
+
+  saveSessionToken: (input: { readonly token: string; readonly baseUrl?: string | undefined }) =>
+    requestJson<TeamsAdminAuthStatus>("/api/256teams-admin/auth/session", {
+      method: "POST",
+      body: input,
+    }),
+
+  logout: () =>
+    requestJson<{ readonly authenticated: boolean }>("/api/256teams-admin/auth/logout", {
+      method: "POST",
+    }),
+
+  getOverview: (signal?: AbortSignal) =>
+    requestJson<DashboardOverviewResponse>("/api/256teams-admin/proxy/overview", { signal }),
+
+  listFeedback: (
+    params: {
+      readonly status: FeedbackFilterStatus;
+      readonly category?: string | undefined;
+      readonly q?: string | undefined;
+      readonly page?: number | undefined;
+    },
+    signal?: AbortSignal,
+  ) => {
+    const searchParams: Record<string, string> = {
+      status: params.status,
+      page: String(params.page ?? 1),
+    };
+    if (params.category) searchParams.category = params.category;
+    if (params.q?.trim()) searchParams.q = params.q.trim();
+    return requestJson<FeedbackListResponse>("/api/256teams-admin/proxy/feedback", {
+      searchParams,
+      signal,
+    });
+  },
+
+  getFeedback: (id: string, signal?: AbortSignal) =>
+    requestJson<{ readonly report: FeedbackReport }>(`/api/256teams-admin/proxy/feedback/${id}`, {
+      signal,
+    }),
+
+  fetchFeedbackScreenshotBlob: async (id: string, signal?: AbortSignal): Promise<Blob> => {
+    const response = await authenticatedFetch(
+      `/api/256teams-admin/proxy/feedback/${id}/screenshot`,
+      { signal },
+    );
+    if (!response.ok) {
+      throw new Error(`Screenshot unavailable (HTTP ${response.status}).`);
+    }
+    return response.blob();
+  },
+
+  updateFeedback: (
+    id: string,
+    body: {
+      readonly status: FeedbackStatus;
+      readonly priority: FeedbackPriority;
+      readonly internalNote: string;
+      readonly notify: boolean;
+      readonly resolutionType?: FeedbackResolutionType | undefined;
+      readonly message?: string | undefined;
+      readonly version: number;
+      readonly commandId: string;
+      readonly reason: string;
+    },
+  ) =>
+    requestJson<{ readonly report: FeedbackReport }>(`/api/256teams-admin/proxy/feedback/${id}`, {
+      method: "POST",
+      body,
+    }),
+
+  listAccounts: (
+    params: { readonly q?: string | undefined; readonly page?: number | undefined },
+    signal?: AbortSignal,
+  ) => {
+    const searchParams: Record<string, string> = { page: String(params.page ?? 1) };
+    if (params.q?.trim()) searchParams.q = params.q.trim();
+    return requestJson<AdminAccountListResponse>("/api/256teams-admin/proxy/accounts", {
+      searchParams,
+      signal,
+    });
+  },
+
+  getAccount: (id: string, signal?: AbortSignal) =>
+    requestJson<{ readonly account: AdminAccountDetail }>(
+      `/api/256teams-admin/proxy/accounts/${id}`,
+      { signal },
+    ),
+
+  adjustBalance: (
+    accountId: string,
+    body: {
+      readonly currency: "coins" | "gems" | "club_money";
+      readonly delta: number;
+      readonly expectedBalance: number;
+      readonly expectedVersion: number | null;
+      readonly commandId: string;
+      readonly reason: string;
+    },
+  ) =>
+    requestJson<{ readonly account: AdminAccountDetail }>(
+      `/api/256teams-admin/proxy/accounts/${accountId}/balances`,
+      { method: "POST", body },
+    ),
+
+  adjustMembership: (
+    accountId: string,
+    body: {
+      readonly operation: "grant" | "revoke";
+      readonly plan?: "adfree" | "plus" | undefined;
+      readonly duration?: "30" | "90" | "365" | "lifetime" | "custom" | undefined;
+      readonly expiresAt?: number | undefined;
+      readonly expectedVersion: number;
+      readonly commandId: string;
+      readonly reason: string;
+    },
+  ) =>
+    requestJson<{ readonly account: AdminAccountDetail }>(
+      `/api/256teams-admin/proxy/accounts/${accountId}/membership`,
+      { method: "POST", body },
+    ),
+
+  adjustModeration: (
+    accountId: string,
+    body: {
+      readonly operation: "ban" | "unban" | "require_rename" | "cancel_rename";
+      readonly confirmBan?: boolean | undefined;
+      readonly message?: string | undefined;
+      readonly expectedVersion: number;
+      readonly expectedUsername: string;
+      readonly commandId: string;
+      readonly reason: string;
+    },
+  ) =>
+    requestJson<{ readonly account: AdminAccountDetail }>(
+      `/api/256teams-admin/proxy/accounts/${accountId}/moderation`,
+      { method: "POST", body },
+    ),
+
+  listAccountCards: (
+    accountId: string,
+    params: {
+      readonly type: string;
+      readonly q?: string | undefined;
+      readonly page?: number | undefined;
+    },
+    signal?: AbortSignal,
+  ) => {
+    const searchParams: Record<string, string> = {
+      type: params.type,
+      page: String(params.page ?? 1),
+    };
+    if (params.q?.trim()) searchParams.q = params.q.trim();
+    return requestJson<AdminCardCatalogueResponse>(
+      `/api/256teams-admin/proxy/accounts/${accountId}/cards`,
+      { searchParams, signal },
+    );
+  },
+
+  giftCard: (
+    accountId: string,
+    body: {
+      readonly editionId: string;
+      readonly quantity: number;
+      readonly expectedVersion: number;
+      readonly commandId: string;
+      readonly reason: string;
+    },
+  ) =>
+    requestJson<{ readonly account: AdminAccountDetail }>(
+      `/api/256teams-admin/proxy/accounts/${accountId}/cards`,
+      { method: "POST", body },
+    ),
+
+  loanCard: (
+    accountId: string,
+    body: {
+      readonly editionId: string;
+      readonly quantity: number;
+      readonly delivery: "loan";
+      readonly durationDays: number;
+      readonly expectedVersion: number;
+      readonly commandId: string;
+      readonly reason: string;
+    },
+  ) =>
+    requestJson<{ readonly account: AdminAccountDetail }>(
+      `/api/256teams-admin/proxy/accounts/${accountId}/card-loans`,
+      { method: "POST", body },
+    ),
+
+  listAchievementGroups: (signal?: AbortSignal) =>
+    requestJson<{ readonly groups: ReadonlyArray<AchievementGroupSummary> }>(
+      "/api/256teams-admin/proxy/achievements",
+      { signal },
+    ),
+
+  getAccountAchievements: (accountId: string, scope: string, signal?: AbortSignal) =>
+    requestJson<AchievementProgressResponse>(
+      `/api/256teams-admin/proxy/accounts/${accountId}/achievements`,
+      { searchParams: { scope }, signal },
+    ),
+
+  adjustAchievement: (
+    accountId: string,
+    body: {
+      readonly scope: string;
+      readonly teamKey: string;
+      readonly operation: "grant" | "revoke" | "restore";
+      readonly expectedUpdatedAt: number;
+      readonly commandId: string;
+      readonly reason: string;
+    },
+  ) =>
+    requestJson<AchievementProgressResponse>(
+      `/api/256teams-admin/proxy/accounts/${accountId}/achievements`,
+      { method: "POST", body },
+    ),
+
+  getPredictorState: (
+    accountId: string,
+    params?: { readonly season?: number | undefined; readonly round?: number | undefined },
+    signal?: AbortSignal,
+  ) => {
+    const searchParams: Record<string, string> = {};
+    if (params?.season !== undefined) searchParams.season = String(params.season);
+    if (params?.round !== undefined) searchParams.round = String(params.round);
+    return requestJson<PredictorStateResponse>(
+      `/api/256teams-admin/proxy/accounts/${accountId}/predictor`,
+      { searchParams, signal },
+    );
+  },
+
+  previewPrediction: (
+    accountId: string,
+    body: {
+      readonly operation: "preview";
+      readonly season: number;
+      readonly round: number;
+      readonly fixtureId: number;
+      readonly homeScore: number;
+      readonly awayScore: number;
+    },
+  ) =>
+    requestJson<{ readonly preview: PredictorPreviewPayload }>(
+      `/api/256teams-admin/proxy/accounts/${accountId}/predictor`,
+      { method: "POST", body },
+    ),
+
+  savePrediction: (
+    accountId: string,
+    body: {
+      readonly operation: "save";
+      readonly season: number;
+      readonly round: number;
+      readonly fixtureId: number;
+      readonly homeScore: number;
+      readonly awayScore: number;
+      readonly confirm: true;
+      readonly expectedToken: string;
+      readonly commandId: string;
+      readonly reason: string;
+    },
+  ) =>
+    requestJson<{ readonly saved: boolean }>(
+      `/api/256teams-admin/proxy/accounts/${accountId}/predictor`,
+      { method: "POST", body },
+    ),
+
+  listUsernameRules: (signal?: AbortSignal) =>
+    requestJson<{ readonly rules: ReadonlyArray<UsernameRuleItem> }>(
+      "/api/256teams-admin/proxy/username-rules",
+      { signal },
+    ),
+
+  adjustUsernameRule: (body: {
+    readonly operation: "block" | "unblock";
+    readonly fragment: string;
+    readonly expectedVersion: number;
+    readonly commandId: string;
+    readonly reason: string;
+  }) =>
+    requestJson<{ readonly rules: ReadonlyArray<UsernameRuleItem> }>(
+      "/api/256teams-admin/proxy/username-rules",
+      { method: "POST", body },
+    ),
+
+  listHistory: (
+    params: { readonly target?: string | undefined; readonly page?: number | undefined },
+    signal?: AbortSignal,
+  ) => {
+    const searchParams: Record<string, string> = { page: String(params.page ?? 1) };
+    if (params.target?.trim()) searchParams.target = params.target.trim();
+    return requestJson<AuditHistoryResponse>("/api/256teams-admin/proxy/history", {
+      searchParams,
+      signal,
+    });
+  },
+};
