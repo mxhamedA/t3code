@@ -2,4 +2,8 @@ Set shell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 scriptDir = fso.GetParentFolderName(WScript.ScriptFullName)
 bridgeScript = fso.BuildPath(scriptDir, "teams256-bridge.mjs")
-shell.Run "node.exe """ & bridgeScript & """", 0, False
+nodeExe = "C:\Program Files\nodejs\node.exe"
+If Not fso.FileExists(nodeExe) Then
+  nodeExe = "node.exe"
+End If
+shell.Run """" & nodeExe & """ """ & bridgeScript & """", 0, False

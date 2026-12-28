@@ -1,4 +1,9 @@
 $ErrorActionPreference = "SilentlyContinue"
+if (Get-ScheduledTask -TaskName "256teams-T3-Bridge") {
+  Stop-ScheduledTask -TaskName "256teams-T3-Bridge"
+  Unregister-ScheduledTask -TaskName "256teams-T3-Bridge" -Confirm:$false
+  Write-Output "Removed Scheduled Task: 256teams-T3-Bridge"
+}
 $startupLink = Join-Path ([Environment]::GetFolderPath("Startup")) "256teams-t3-bridge.vbs"
 if (Test-Path $startupLink) {
   Remove-Item -Force $startupLink
