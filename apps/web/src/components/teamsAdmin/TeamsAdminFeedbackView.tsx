@@ -156,11 +156,32 @@ function defaultResolutionForCategory(category: string): FeedbackResolutionType 
   return "answered";
 }
 
-function buildFixInThreadPrompt(reports: ReadonlyArray<FeedbackReport>): string {
+type FixPromptPreset = "fix" | "investigate" | "repro-test";
+
+function buildFixInThreadPrompt(
+  reports: ReadonlyArray<FeedbackReport>,
+  preset: FixPromptPreset,
+): string {
+  const lead =
+    preset === "investigate"
+      ? reports.length === 1
+        ? `Investigate and root-cause this 256teams ${reports[0]!.category} report (explain the exact cause and proposed fix first before editing files):`
+        : `Investigate and root-cause these ${reports.length} related 256teams reports (explain the shared root cause and proposed fix before editing files):`
+      : preset === "repro-test"
+        ? reports.length === 1
+          ? `Write a regression test reproducing this 256teams ${reports[0]!.category} report, then implement and verify the fix:`
+          : `Write regression test coverage reproducing these ${reports.length} related 256teams reports, then implement and verify the fix:`
+        : reports.length === 1
+          ? `Investigate and fix this 256teams ${reports[0]!.category} feedback report:`
+          : `Investigate and fix these ${reports.length} related 256teams feedback reports:`;
+
+  const mcpHint =
+    "Tip: you have the read-only `teams256-admin` MCP tools (`teams256_get_player`, `teams256_get_player_cards`, `teams256_get_player_predictor`, `teams256_list_feedback`) if you need live player or report context.";
+
   if (reports.length === 1) {
     const report = reports[0]!;
     const lines = [
-      `Investigate and fix this 256teams ${report.category} feedback report:`,
+      lead,
       "",
       `- Report ID: ${report.id}`,
       `- Submitter: ${report.submitter}${report.accountId ? ` (account ${report.accountId})` : ""}`,
@@ -175,13 +196,11 @@ function buildFixInThreadPrompt(reports: ReadonlyArray<FeedbackReport>): string 
     if (report.internalNote.trim()) {
       lines.push("", "Internal note:", report.internalNote.trim());
     }
+    lines.push("", mcpHint);
     return lines.join("\n");
   }
 
-  const lines = [
-    `Investigate and fix these ${reports.length} related 256teams feedback reports:`,
-    "",
-  ];
+  const lines = [lead, ""];
   for (const [index, report] of reports.entries()) {
     lines.push(
       `### Report ${index + 1}: ${report.category} (${report.priority}) by ${report.submitter}`,
@@ -194,6 +213,7 @@ function buildFixInThreadPrompt(reports: ReadonlyArray<FeedbackReport>): string 
       "",
     );
   }
+  lines.push(mcpHint);
   return lines.join("\n").trim();
 }
 
@@ -493,6 +513,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
   const [onlyScreenshot, setOnlyScreenshot] = useState(false);
   const [onlyNotifiable, setOnlyNotifiable] = useState(false);
   const [buildFilter, setBuildFilter] = useState<"all" | "latest" | "older">("all");
+  const [pathFilter, setPathFilter] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkNotice, setBulkNotice] = useState<string | null>(null);
   const [bulkReplyOpen, setBulkReplyOpen] = useState(false);
@@ -597,9 +618,20 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     );
   }
 
+  const routeCounts = new Map<string, number>();
+  for (const report of reports) {
+    const cleanPath = report.path?.trim();
+    if (!cleanPath) continue;
+    routeCounts.set(cleanPath, (routeCounts.get(cleanPath) ?? 0) + 1);
+  }
+  const routeHotspots = [...routeCounts.entries()]
+    .toSorted((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+    .slice(0, 6);
+
   const filteredReports = reports.filter((report) => {
     if (onlyScreenshot && !report.hasScreenshot) return false;
     if (onlyNotifiable && !report.canNotify) return false;
+    if (pathFilter && (report.path?.trim() ?? "") !== pathFilter) return false;
     if (buildFilter === "older" && !isOlderBuildReport(report)) return false;
     if (buildFilter === "latest") {
       if (isOlderBuildReport(report)) return false;
@@ -646,9 +678,12 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     activeSelectedId && detailState.report?.id === activeSelectedId ? detailState.report : null;
   const detailError = activeSelectedId && detailState.key === detailKey ? detailState.error : null;
 
-  async function handleFixInThread(targets: ReadonlyArray<FeedbackReport>) {
+  async function handleFixInThread(
+    targets: ReadonlyArray<FeedbackReport>,
+    preset: FixPromptPreset = "fix",
+  ) {
     if (targets.length === 0) return;
-    const prompt = buildFixInThreadPrompt(targets);
+    const prompt = buildFixInThreadPrompt(targets, preset);
     const repo = promptLinkSourceControl.repository(DEFAULT_256TEAMS_REPO_URL);
     const matchingProject = repo ? (findPromptLinkProjects(projects, repo)[0] ?? null) : null;
 
@@ -887,7 +922,8 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
   const visibleCheckedCount = visibleCheckedReports.length;
   const allVisibleChecked =
     filteredReports.length > 0 && visibleCheckedCount === filteredReports.length;
-  const hasQuickFilter = onlyScreenshot || onlyNotifiable || buildFilter !== "all";
+  const hasQuickFilter =
+    onlyScreenshot || onlyNotifiable || buildFilter !== "all" || pathFilter !== null;
   const showDetailOnly = props.compact && selectedId !== null;
   const showListOnly = props.compact && selectedId === null;
 
@@ -1032,12 +1068,48 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                 setOnlyScreenshot(false);
                 setOnlyNotifiable(false);
                 setBuildFilter("all");
+                setPathFilter(null);
               }}
             >
               <T>Reset</T>
             </Button>
           ) : null}
         </div>
+
+        {routeHotspots.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+              <T>Hotspots</T>
+            </span>
+            {routeHotspots.map(([routePath, count]) => {
+              const active = pathFilter === routePath;
+              return (
+                <Button
+                  key={routePath}
+                  size="xs"
+                  variant={active ? "secondary" : "ghost-muted"}
+                  onClick={() => setPathFilter(active ? null : routePath)}
+                >
+                  <span className="max-w-28 truncate font-mono text-2xs">{routePath}</span>
+                  <Badge variant={active ? "info" : "outline"} size="sm">
+                    {count}
+                  </Badge>
+                </Button>
+              );
+            })}
+            {pathFilter && filteredReports.length > 0 ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={launchingThread}
+                onClick={() => void handleFixInThread(filteredReports, "fix")}
+              >
+                <MessageSquarePlusIcon />
+                <span>{gt`Fix ${filteredReports.length} on route`}</span>
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
 
         {visibleCheckedCount > 0 ? (
           <div className="space-y-2 rounded-md border border-border/70 bg-muted/40 p-2">
@@ -1335,12 +1407,28 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                   size="xs"
                   variant="default"
                   disabled={launchingThread}
-                  onClick={() => void handleFixInThread([selectedReport])}
+                  onClick={() => void handleFixInThread([selectedReport], "fix")}
                 >
                   {launchingThread ? <Spinner /> : <MessageSquarePlusIcon />}
                   <span>
                     <T>Fix in thread</T>
                   </span>
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={launchingThread}
+                  onClick={() => void handleFixInThread([selectedReport], "investigate")}
+                >
+                  <T>Investigate</T>
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={launchingThread}
+                  onClick={() => void handleFixInThread([selectedReport], "repro-test")}
+                >
+                  <T>Repro + test</T>
                 </Button>
                 {selectedReport.accountId ? (
                   <>

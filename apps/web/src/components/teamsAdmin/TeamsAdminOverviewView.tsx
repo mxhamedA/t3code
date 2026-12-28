@@ -178,6 +178,23 @@ export function TeamsAdminOverviewView(props: TeamsAdminOverviewViewProps) {
     },
   ];
 
+  const routeCounts = new Map<string, number>();
+  const categoryCounts = new Map<string, number>();
+  for (const report of overview.recent) {
+    const cat = report.category.trim() || "general";
+    categoryCounts.set(cat, (categoryCounts.get(cat) ?? 0) + 1);
+    const cleanPath = report.path?.trim();
+    if (cleanPath) {
+      routeCounts.set(cleanPath, (routeCounts.get(cleanPath) ?? 0) + 1);
+    }
+  }
+  const topRoutes = [...routeCounts.entries()]
+    .toSorted((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+    .slice(0, 6);
+  const topCategories = [...categoryCounts.entries()].toSorted(
+    (left, right) => right[1] - left[1] || left[0].localeCompare(right[0]),
+  );
+
   return (
     <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both p-4">
       <div className="mx-auto flex max-w-5xl flex-col gap-5">
@@ -258,6 +275,35 @@ export function TeamsAdminOverviewView(props: TeamsAdminOverviewViewProps) {
             <span className="text-2xs tabular-nums">{formatRelativeTime(overview.checkedAt)}</span>
           </div>
         </div>
+
+        {topRoutes.length > 0 || topCategories.length > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">
+                <T>Recent hotspots</T>
+              </span>
+              {topCategories.map(([cat, count]) => (
+                <Badge key={cat} variant="secondary" size="sm">
+                  <span>{cat}</span>
+                  <span className="tabular-nums">{count}</span>
+                </Badge>
+              ))}
+              {topRoutes.map(([routePath, count]) => (
+                <Button
+                  key={routePath}
+                  size="xs"
+                  variant="ghost-muted"
+                  onClick={() => props.onOpenFeedback()}
+                >
+                  <span className="max-w-36 truncate font-mono text-2xs">{routePath}</span>
+                  <Badge variant="outline" size="sm">
+                    {count}
+                  </Badge>
+                </Button>
+              ))}
+            </div>
+          </div>
+        ) : null}
 
         <section className="rounded-lg border border-border bg-card">
           <div className="flex items-center justify-between border-b border-border/70 px-3.5 py-2.5">

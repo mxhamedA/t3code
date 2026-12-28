@@ -1,12 +1,21 @@
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  findPromptLinkProjects,
+  promptLinkSourceControl,
+} from "@t3tools/client-runtime/prompt-links";
+import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
   AwardIcon,
   BanIcon,
   CoinsIcon,
+  CopyIcon,
   CrownIcon,
   GiftIcon,
   HistoryIcon,
+  MessageSquarePlusIcon,
+  MessageSquareWarningIcon,
   RefreshCwIcon,
   SearchIcon,
   ShieldAlertIcon,
@@ -14,6 +23,9 @@ import {
 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
+import { useProjects } from "~/state/entities";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -26,6 +38,7 @@ import {
 } from "~/components/ui/select";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
+import { toastManager } from "~/components/ui/toast";
 
 import {
   type AchievementGroupSummary,
@@ -34,7 +47,9 @@ import {
   type AdminAccountDetail,
   type AdminAccountSummary,
   type AdminCardCatalogueItem,
+  type FeedbackReport,
   formatCompactNumber,
+  formatRelativeTime,
   formatShortDateTime,
   newCommandId,
   type PredictorFixtureItem,
@@ -43,10 +58,15 @@ import {
   teamsAdminClient,
 } from "./teamsAdminClient";
 
+const DEFAULT_256TEAMS_REPO = "mxhamedA/world-256-knockout";
+const DEFAULT_256TEAMS_REPO_URL = `https://github.com/${DEFAULT_256TEAMS_REPO}`;
+const CARD_ARTWORK_ORIGIN = "https://www.256teams.com";
+
 interface TeamsAdminPlayersViewProps {
   readonly compact: boolean;
   readonly initialAccountId?: string | null | undefined;
   readonly onOpenAudit: (targetId: string) => void;
+  readonly onOpenFeedback?: (reportId: string) => void;
   readonly onMutated: () => void;
 }
 
@@ -56,7 +76,60 @@ type PlayerSubTab =
   | "moderation"
   | "cards"
   | "achievements"
-  | "predictor";
+  | "predictor"
+  | "feedback";
+
+type PlayerSegmentFilter = "all" | "banned" | "rename" | "supporter" | "no_club";
+
+const PLAYER_SEGMENT_FILTERS = [
+  { value: "all" as const, label: msg("All") },
+  { value: "supporter" as const, label: msg("Supporter") },
+  { value: "banned" as const, label: msg("Banned") },
+  { value: "rename" as const, label: msg("Rename") },
+  { value: "no_club" as const, label: msg("No club") },
+] as const;
+
+function buildPlayerDebugSnapshot(account: AdminAccountDetail): string {
+  const lines = [
+    `256teams player debug snapshot for @${account.username}:`,
+    `- Account ID: ${account.id}`,
+    ...(account.email ? [`- Email: ${account.email}`] : []),
+    `- Joined: ${formatShortDateTime(account.createdAt)}`,
+    `- Wallet: ${account.coins.toLocaleString()} coins, ${account.gems.toLocaleString()} gems`,
+    account.club
+      ? `- Club: ${account.club.name ?? "Unnamed"} (Lv.${account.club.level ?? 1}, money ${account.club.money.toLocaleString()}, v${account.club.version})`
+      : "- Club: None",
+    `- Membership: ${account.membership.active ? `${account.membership.name} (${account.membership.plan})` : "Free"}`,
+    `- Moderation: banned=${String(account.moderation.banned)}, renameRequired=${String(account.moderation.renameRequired)}`,
+    ...(account.moderation.banReason ? [`- Ban reason: ${account.moderation.banReason}`] : []),
+  ];
+  return lines.join("\n");
+}
+
+function buildPlayerDebugPrompt(account: AdminAccountDetail): string {
+  return [
+    buildPlayerDebugSnapshot(account),
+    "",
+    "Investigate this player's state and help diagnose any issue they are hitting. Use the read-only `teams256-admin` MCP tools (`teams256_get_player_cards`, `teams256_get_player_predictor`, `teams256_list_feedback`, `teams256_list_audit`) if you need live cards, predictor, feedback, or audit details.",
+  ].join("\n");
+}
+
+function resolveCardImageUrl(image: string | null): string | null {
+  if (!image) return null;
+  const trimmed = image.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("https://")) return trimmed;
+  if (trimmed.startsWith("/")) return `${CARD_ARTWORK_ORIGIN}${trimmed}`;
+  return null;
+}
+
+function isAccountSupporter(account: AdminAccountSummary): boolean {
+  return (
+    account.membership?.status === "active" ||
+    account.membership?.status === "lifetime" ||
+    account.membership?.active === true
+  );
+}
 
 const CARD_TYPES = [
   { value: "icons", label: msg("Icons") },
@@ -84,10 +157,16 @@ interface AccountDetailFetchState {
 
 export function TeamsAdminPlayersView(props: TeamsAdminPlayersViewProps) {
   const gt = useGT();
+  const messages = useMessages();
+  const navigate = useNavigate();
+  const projects = useProjects();
+  const handleNewThread = useNewThreadHandler();
   const [searchInput, setSearchInput] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
+  const [segmentFilter, setSegmentFilter] = useState<PlayerSegmentFilter>("all");
   const [page, setPage] = useState(1);
   const [refreshTick, setRefreshTick] = useState(1);
+  const [launchingThread, setLaunchingThread] = useState(false);
   const [listState, setListState] = useState<AccountListFetchState>({
     key: "",
     accounts: [],
@@ -141,7 +220,21 @@ export function TeamsAdminPlayersView(props: TeamsAdminPlayersViewProps) {
 
   const listLoading = listState.key !== listKey;
   const { accounts, total, hasMore, error: listError } = listState;
-  const activeSelectedId = selectedId ?? (!props.compact ? (accounts[0]?.id ?? null) : null);
+  const visibleAccounts = accounts.filter((account) => {
+    switch (segmentFilter) {
+      case "banned":
+        return account.banned;
+      case "rename":
+        return account.usernameChangeRequired;
+      case "supporter":
+        return isAccountSupporter(account);
+      case "no_club":
+        return account.club === null;
+      default:
+        return true;
+    }
+  });
+  const activeSelectedId = selectedId ?? (!props.compact ? (visibleAccounts[0]?.id ?? null) : null);
   const detailKey = activeSelectedId ? `${activeSelectedId}\0${refreshTick}` : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads selected player's full profile and moderation/membership details
@@ -195,6 +288,54 @@ export function TeamsAdminPlayersView(props: TeamsAdminPlayersViewProps) {
     setAppliedSearch(searchInput.trim());
   }
 
+  async function handleCopySnapshot(account: AdminAccountDetail) {
+    const text = buildPlayerDebugSnapshot(account);
+    try {
+      await navigator.clipboard.writeText(text);
+      toastManager.add({
+        type: "success",
+        title: gt`Player snapshot copied`,
+        description: gt`Copied @${account.username} debug summary to clipboard.`,
+      });
+    } catch {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not copy snapshot`,
+      });
+    }
+  }
+
+  async function handleDebugInThread(account: AdminAccountDetail) {
+    const prompt = buildPlayerDebugPrompt(account);
+    const repo = promptLinkSourceControl.repository(DEFAULT_256TEAMS_REPO_URL);
+    const matchingProject = repo ? (findPromptLinkProjects(projects, repo)[0] ?? null) : null;
+
+    if (!matchingProject) {
+      const params = new URLSearchParams({ prompt, repo: DEFAULT_256TEAMS_REPO });
+      void navigate({ href: `/new?${params.toString()}` });
+      return;
+    }
+
+    setLaunchingThread(true);
+    const opened = await handleNewThread(
+      scopeProjectRef(matchingProject.environmentId, matchingProject.id),
+    ).catch(() => null);
+    if (!opened) {
+      setLaunchingThread(false);
+      const params = new URLSearchParams({ prompt, repo: DEFAULT_256TEAMS_REPO });
+      void navigate({ href: `/new?${params.toString()}` });
+      return;
+    }
+
+    useComposerDraftStore.getState().setPrompt(opened.draftId, prompt);
+    setLaunchingThread(false);
+    toastManager.add({
+      type: "info",
+      title: gt`Player debug draft ready`,
+      description: gt`Loaded @${account.username} snapshot into a 256teams thread.`,
+    });
+  }
+
   const showDetailOnly = props.compact && selectedId !== null;
   const showListOnly = props.compact && selectedId === null;
 
@@ -206,31 +347,42 @@ export function TeamsAdminPlayersView(props: TeamsAdminPlayersViewProps) {
           : "flex min-h-0 w-80 shrink-0 flex-col overflow-hidden border-r border-border/70"
       }
     >
-      <form
-        onSubmit={handleSearchSubmit}
-        className="flex items-center gap-1.5 border-b border-border/70 p-3"
-      >
-        <div className="min-w-0 flex-1">
-          <Input
-            size="compact"
-            placeholder={gt`Username, email, or UUID…`}
-            value={searchInput}
-            onChange={(event) => setSearchInput(event.target.value)}
-          />
+      <div className="space-y-2 border-b border-border/70 p-3">
+        <form onSubmit={handleSearchSubmit} className="flex items-center gap-1.5">
+          <div className="min-w-0 flex-1">
+            <Input
+              size="compact"
+              placeholder={gt`Username, email, or UUID…`}
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+            />
+          </div>
+          <Button type="submit" size="icon-xs" variant="outline" aria-label={gt`Search players`}>
+            <SearchIcon />
+          </Button>
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={gt`Refresh players`}
+            onClick={() => setRefreshTick((tick) => tick + 1)}
+            disabled={listLoading}
+          >
+            <RefreshCwIcon />
+          </Button>
+        </form>
+        <div className="flex flex-wrap items-center gap-1">
+          {PLAYER_SEGMENT_FILTERS.map((filter) => (
+            <Button
+              key={filter.value}
+              size="xs"
+              variant={segmentFilter === filter.value ? "secondary" : "ghost-muted"}
+              onClick={() => setSegmentFilter(filter.value)}
+            >
+              {messages(filter.label)}
+            </Button>
+          ))}
         </div>
-        <Button type="submit" size="icon-xs" variant="outline" aria-label={gt`Search players`}>
-          <SearchIcon />
-        </Button>
-        <Button
-          size="icon-xs"
-          variant="ghost-muted"
-          aria-label={gt`Refresh players`}
-          onClick={() => setRefreshTick((tick) => tick + 1)}
-          disabled={listLoading}
-        >
-          <RefreshCwIcon />
-        </Button>
-      </form>
+      </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {listError ? (
@@ -239,13 +391,13 @@ export function TeamsAdminPlayersView(props: TeamsAdminPlayersViewProps) {
           <div className="flex justify-center p-10">
             <Spinner />
           </div>
-        ) : accounts.length === 0 ? (
+        ) : visibleAccounts.length === 0 ? (
           <div className="p-8 text-center text-xs text-muted-foreground">
             <T>No players matched your search.</T>
           </div>
         ) : (
           <div className="divide-y divide-border/70">
-            {accounts.map((account) => {
+            {visibleAccounts.map((account) => {
               const active = account.id === activeSelectedId;
               return (
                 <button
@@ -332,6 +484,7 @@ export function TeamsAdminPlayersView(props: TeamsAdminPlayersViewProps) {
     { id: "cards", label: gt`Cards`, icon: GiftIcon },
     { id: "achievements", label: gt`Achievements`, icon: AwardIcon },
     { id: "predictor", label: gt`Predictor`, icon: TargetIcon },
+    { id: "feedback", label: gt`Feedback`, icon: MessageSquareWarningIcon },
   ];
 
   const detailPane = (
@@ -384,7 +537,24 @@ export function TeamsAdminPlayersView(props: TeamsAdminPlayersViewProps) {
                 </div>
                 <div className="mt-0.5 font-mono text-2xs text-muted-foreground">{detail.id}</div>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="xs"
+                  variant="default"
+                  disabled={launchingThread}
+                  onClick={() => void handleDebugInThread(detail)}
+                >
+                  {launchingThread ? <Spinner /> : <MessageSquarePlusIcon />}
+                  <span>
+                    <T>Debug in thread</T>
+                  </span>
+                </Button>
+                <Button size="xs" variant="outline" onClick={() => void handleCopySnapshot(detail)}>
+                  <CopyIcon />
+                  <span>
+                    <T>Copy snapshot</T>
+                  </span>
+                </Button>
                 <Button
                   size="xs"
                   variant="ghost-muted"
@@ -473,8 +643,10 @@ export function TeamsAdminPlayersView(props: TeamsAdminPlayersViewProps) {
                 <PlayerCardsSection account={detail} onUpdated={handleAccountUpdated} />
               ) : subTab === "achievements" ? (
                 <PlayerAchievementsSection account={detail} onMutated={props.onMutated} />
-              ) : (
+              ) : subTab === "predictor" ? (
                 <PlayerPredictorSection account={detail} onMutated={props.onMutated} />
+              ) : (
+                <PlayerFeedbackSection account={detail} onOpenFeedback={props.onOpenFeedback} />
               )}
             </div>
           </div>
@@ -1256,59 +1428,76 @@ function PlayerCardsSection({
             <T>No cards matched this filter.</T>
           </div>
         ) : (
-          cards.map((card) => (
-            <div
-              key={card.id}
-              className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge variant="secondary" size="sm">
-                    {card.overall}
-                  </Badge>
-                  <span className="truncate text-xs font-medium text-foreground">{card.name}</span>
-                  <Badge variant="outline" size="sm">
-                    {card.position}
-                  </Badge>
-                  {card.owned > 0 ? (
-                    <Badge variant="success" size="sm">
-                      {gt`Owned ${card.owned}`}
-                    </Badge>
+          cards.map((card) => {
+            const imageUrl = resolveCardImageUrl(card.image);
+            return (
+              <div
+                key={card.id}
+                className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  {imageUrl ? (
+                    <img
+                      src={imageUrl}
+                      alt={card.name}
+                      loading="lazy"
+                      className="h-11 w-8 shrink-0 rounded border border-border/70 bg-muted/40 object-cover"
+                    />
                   ) : null}
-                  {card.loanQuantity > 0 ? (
-                    <Badge variant="info" size="sm">
-                      {gt`Loan ${card.loanQuantity}`}
-                    </Badge>
-                  ) : null}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="secondary" size="sm">
+                        {card.overall}
+                      </Badge>
+                      <span className="truncate text-xs font-medium text-foreground">
+                        {card.name}
+                      </span>
+                      <Badge variant="outline" size="sm">
+                        {card.position}
+                      </Badge>
+                      {card.owned > 0 ? (
+                        <Badge variant="success" size="sm">
+                          {gt`Owned ${card.owned}`}
+                        </Badge>
+                      ) : null}
+                      {card.loanQuantity > 0 ? (
+                        <Badge variant="info" size="sm">
+                          {gt`Loan ${card.loanQuantity}`}
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <div className="mt-0.5 truncate text-2xs text-muted-foreground">
+                      {card.club}
+                    </div>
+                  </div>
                 </div>
-                <div className="mt-0.5 truncate text-2xs text-muted-foreground">{card.club}</div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={!account.club || busyCardId !== null}
+                    onClick={() => void deliverCard(card, "gift")}
+                  >
+                    {busyCardId === `gift:${card.id}` ? <Spinner /> : null}
+                    <span>
+                      <T>Gift</T>
+                    </span>
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost-muted"
+                    disabled={!account.club || busyCardId !== null}
+                    onClick={() => void deliverCard(card, "loan")}
+                  >
+                    {busyCardId === `loan:${card.id}` ? <Spinner /> : null}
+                    <span>
+                      <T>Loan</T>
+                    </span>
+                  </Button>
+                </div>
               </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={!account.club || busyCardId !== null}
-                  onClick={() => void deliverCard(card, "gift")}
-                >
-                  {busyCardId === `gift:${card.id}` ? <Spinner /> : null}
-                  <span>
-                    <T>Gift</T>
-                  </span>
-                </Button>
-                <Button
-                  size="xs"
-                  variant="ghost-muted"
-                  disabled={!account.club || busyCardId !== null}
-                  onClick={() => void deliverCard(card, "loan")}
-                >
-                  {busyCardId === `loan:${card.id}` ? <Spinner /> : null}
-                  <span>
-                    <T>Loan</T>
-                  </span>
-                </Button>
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -1883,6 +2072,126 @@ function PlayerPredictorSection({
             </div>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+interface PlayerFeedbackFetchState {
+  readonly key: string;
+  readonly reports: ReadonlyArray<FeedbackReport>;
+  readonly error: string | null;
+}
+
+function PlayerFeedbackSection({
+  account,
+  onOpenFeedback,
+}: {
+  readonly account: AdminAccountDetail;
+  readonly onOpenFeedback?: ((reportId: string) => void) | undefined;
+}) {
+  const gt = useGT();
+  const [refreshTick, setRefreshTick] = useState(1);
+  const [fetchState, setFetchState] = useState<PlayerFeedbackFetchState>({
+    key: "",
+    reports: [],
+    error: null,
+  });
+
+  const requestKey = `${account.id}\0${account.username}\0${refreshTick}`;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads feedback reports submitted by this player
+  useEffect(() => {
+    const controller = new AbortController();
+    void teamsAdminClient
+      .listFeedback({ status: "all", q: account.username, page: 1 }, controller.signal)
+      .then((response) => {
+        const lowerUser = account.username.toLowerCase();
+        const mine = response.reports.filter(
+          (report) =>
+            report.accountId === account.id || report.submitter.toLowerCase() === lowerUser,
+        );
+        setFetchState({ key: requestKey, reports: mine, error: null });
+      })
+      .catch((cause) => {
+        if (controller.signal.aborted) return;
+        setFetchState((current) => ({
+          key: requestKey,
+          reports: current.reports,
+          error: cause instanceof Error ? cause.message : gt`Could not load player feedback.`,
+        }));
+      });
+    return () => controller.abort();
+  }, [account.id, account.username, requestKey, gt]);
+
+  const loading = fetchState.key !== requestKey;
+  const { reports, error } = fetchState;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-muted-foreground">
+          {gt`${reports.length} feedback report(s) from @${account.username}`}
+        </span>
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          aria-label={gt`Refresh player feedback`}
+          onClick={() => setRefreshTick((tick) => tick + 1)}
+          disabled={loading}
+        >
+          <RefreshCwIcon />
+        </Button>
+      </div>
+
+      {error ? <p className="text-xs text-destructive-foreground">{error}</p> : null}
+
+      <div className="divide-y divide-border/70 rounded-lg border border-border bg-card">
+        {loading && reports.length === 0 ? (
+          <div className="flex justify-center p-8">
+            <Spinner />
+          </div>
+        ) : reports.length === 0 ? (
+          <div className="p-6 text-center text-xs text-muted-foreground">
+            <T>No feedback reports found for this player.</T>
+          </div>
+        ) : (
+          reports.map((report) => (
+            <button
+              key={report.id}
+              type="button"
+              onClick={() => onOpenFeedback?.(report.id)}
+              className="flex w-full flex-col gap-1 px-3.5 py-2.5 text-left transition-colors hover:bg-accent/45"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge
+                  variant={
+                    report.status === "done"
+                      ? "success"
+                      : report.status === "new"
+                        ? "info"
+                        : report.status === "in_progress"
+                          ? "warning"
+                          : "outline"
+                  }
+                  size="sm"
+                >
+                  {report.status.replace("_", " ")}
+                </Badge>
+                <Badge variant="outline" size="sm">
+                  {report.category}
+                </Badge>
+                {report.path ? (
+                  <span className="font-mono text-2xs text-muted-foreground">{report.path}</span>
+                ) : null}
+                <span className="ml-auto text-2xs text-muted-foreground tabular-nums">
+                  {formatRelativeTime(report.createdAt)}
+                </span>
+              </div>
+              <p className="line-clamp-2 text-xs text-foreground">{report.message}</p>
+            </button>
+          ))
+        )}
       </div>
     </div>
   );

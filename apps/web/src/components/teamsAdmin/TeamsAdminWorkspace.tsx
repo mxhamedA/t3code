@@ -342,6 +342,7 @@ export function TeamsAdminWorkspace(props: TeamsAdminWorkspaceProps) {
             compact={compact}
             initialAccountId={deepLinkAccountId}
             onOpenAudit={openAuditTarget}
+            onOpenFeedback={openFeedbackReport}
             onMutated={() => setOverviewTick((tick) => tick + 1)}
           />
         ) : activeTab === "rules" ? (
