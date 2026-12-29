@@ -3025,3 +3025,46 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Compact, slim chat composer on short-height landscape displays (e.g. Xeneon Edge 2560x720)
+   while keeping tall desktop monitors untouched. */
+@media (max-height: 780px) {
+  [data-chat-composer-overlay="true"] {
+    padding-top: 0.25rem;
+  }
+
+  [data-chat-composer-overlay="true"] [data-slot="composer-shell"]::before,
+  [data-chat-composer-overlay="true"] [data-slot="composer-host"],
+  [data-chat-composer-overlay="true"] [data-chat-composer-main-surface="true"],
+  [data-chat-composer-overlay="true"] [data-chat-composer-surface="true"] {
+    border-radius: 0.875rem;
+  }
+
+  [data-chat-composer-body="true"] {
+    padding: 0.4rem 0.75rem 0.15rem;
+  }
+
+  [data-chat-composer-body="true"] .composer-tiptap {
+    min-height: 1.4rem;
+    max-height: 7.5rem;
+    line-height: 1.35;
+    padding-block: 0.1rem;
+  }
+
+  [data-chat-composer-footer="true"] {
+    padding: 0 0.45rem 0.25rem;
+    min-height: 1.75rem;
+  }
+
+  [data-chat-composer-footer="true"] [data-chat-composer-actions="right"] button {
+    min-height: 1.625rem;
+  }
+
+  [data-chat-composer-overlay="true"] [data-slot="composer-context-strip"] {
+    padding-top: 0.25rem;
+  }
+
+  [data-chat-composer-overlay="true"] [data-chat-composer-stack="true"] > div > div[aria-hidden] {
+    height: calc(env(safe-area-inset-bottom) + 0.375rem);
+  }
+}
