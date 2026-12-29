@@ -13,6 +13,7 @@ import {
   RefreshCwIcon,
   SearchIcon,
   SendIcon,
+  SlidersHorizontalIcon,
   SmartphoneIcon,
   SquareIcon,
   UserIcon,
@@ -555,6 +556,8 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
   );
   const [launchingThread, setLaunchingThread] = useState(false);
   const [rewardDrawerOpen, setRewardDrawerOpen] = useState(false);
+  const [compactFiltersOpen, setCompactFiltersOpen] = useState(false);
+  const [wideRailOpen, setWideRailOpen] = useState(true);
 
   const [detailState, setDetailState] = useState<FeedbackDetailFetchState>({
     key: "",
@@ -1047,20 +1050,24 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     deviceFilter !== "all" ||
     modeFilter !== null ||
     pathFilter !== null;
+  const activeFilterCount =
+    (onlyScreenshot ? 1 : 0) +
+    (onlyNotifiable ? 1 : 0) +
+    (buildFilter !== "all" ? 1 : 0) +
+    (deviceFilter !== "all" ? 1 : 0) +
+    (modeFilter !== null ? 1 : 0) +
+    (pathFilter !== null ? 1 : 0);
   const showDetailOnly = props.compact && selectedId !== null;
   const showListOnly = props.compact && selectedId === null;
 
   const isSelectedOlderBuild = selectedReport !== null && isOlderBuildReport(selectedReport);
 
-  const listPane = (
-    <div
-      className={
-        props.compact
-          ? "flex min-h-0 flex-1 flex-col overflow-hidden"
-          : "flex min-h-0 w-96 shrink-0 flex-col overflow-hidden border-r border-border/70"
-      }
-    >
-      <div className="space-y-2 border-b border-border/70 p-3">
+  const filterControlsBody = (
+    <div className="space-y-2.5">
+      <div className="space-y-1">
+        <div className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+          <T>Status</T>
+        </div>
         <div className="flex flex-wrap items-center gap-1">
           {STATUS_FILTERS.map((filter) => (
             <Button
@@ -1077,8 +1084,10 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
             </Button>
           ))}
         </div>
+      </div>
 
-        <form onSubmit={handleSearchSubmit} className="flex items-center gap-1.5">
+      <form onSubmit={handleSearchSubmit} className="space-y-1.5">
+        <div className="flex items-center gap-1.5">
           <div className="min-w-0 flex-1">
             <Input
               size="compact"
@@ -1087,41 +1096,53 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
               onChange={(event) => setSearchInput(event.target.value)}
             />
           </div>
-          <div className="w-28 shrink-0">
-            <Select
-              value={categoryFilter}
-              onValueChange={(value) => {
-                setCategoryFilter(value ?? "all");
-                setCheckedIds([]);
-                setPage(1);
-              }}
-            >
-              <SelectTrigger size="compact">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectPopup>
-                {CATEGORY_OPTIONS.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {messages(option.label)}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          </div>
           <Button type="submit" size="icon-xs" variant="outline" aria-label={gt`Search`}>
             <SearchIcon />
           </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={gt`Refresh feedback`}
-            onClick={() => setRefreshTick((tick) => tick + 1)}
-            disabled={listLoading}
-          >
-            <RefreshCwIcon />
-          </Button>
-        </form>
+        </div>
+        <Select
+          value={categoryFilter}
+          onValueChange={(value) => {
+            setCategoryFilter(value ?? "all");
+            setCheckedIds([]);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger size="compact">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup>
+            {CATEGORY_OPTIONS.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {messages(option.label)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      </form>
 
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-1">
+          <span className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+            <T>Quick filters</T>
+          </span>
+          {hasQuickFilter ? (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={() => {
+                setOnlyScreenshot(false);
+                setOnlyNotifiable(false);
+                setBuildFilter("all");
+                setDeviceFilter("all");
+                setModeFilter(null);
+                setPathFilter(null);
+              }}
+            >
+              <T>Reset</T>
+            </Button>
+          ) : null}
+        </div>
         <div className="flex flex-wrap items-center gap-1">
           <Button
             size="xs"
@@ -1174,76 +1195,33 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
               <T>Desktop</T>
             </span>
           </Button>
-          {filteredReports.length > 0 ? (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              onClick={() => {
-                if (allVisibleChecked) {
-                  setCheckedIds([]);
-                } else {
-                  setCheckedIds(filteredReports.map((report) => report.id));
-                }
-              }}
-            >
-              {allVisibleChecked ? <T>Unselect all</T> : <T>Select page</T>}
-            </Button>
-          ) : null}
-          {statusFilter === "in_progress" && filteredReports.length > 0 ? (
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => {
-                setCheckedIds(filteredReports.map((report) => report.id));
-                setBulkResolution("fixed");
-                setBulkNotify(true);
-                setBulkReplyOpen(true);
-              }}
-            >
-              <T>Ship & notify all</T>
-            </Button>
-          ) : null}
-          {hasQuickFilter ? (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              onClick={() => {
-                setOnlyScreenshot(false);
-                setOnlyNotifiable(false);
-                setBuildFilter("all");
-                setDeviceFilter("all");
-                setModeFilter(null);
-                setPathFilter(null);
-              }}
-            >
-              <T>Reset</T>
-            </Button>
-          ) : null}
         </div>
+      </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <div className="flex flex-wrap items-center gap-1">
-            <span className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
-              <T>Launch model</T>
-            </span>
-            {LAUNCH_PROVIDER_OPTIONS.map((option) => (
-              <Button
-                key={option.value}
-                size="xs"
-                variant={launchProvider === option.value ? "secondary" : "ghost-muted"}
-                onClick={() => setTeamsAdminLaunchProvider(option.value)}
-              >
-                {messages(option.label)}
-              </Button>
-            ))}
-          </div>
+      <div className="space-y-1">
+        <span className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+          <T>Launch model</T>
+        </span>
+        <div className="flex flex-wrap items-center gap-1">
+          {LAUNCH_PROVIDER_OPTIONS.map((option) => (
+            <Button
+              key={option.value}
+              size="xs"
+              variant={launchProvider === option.value ? "secondary" : "ghost-muted"}
+              onClick={() => setTeamsAdminLaunchProvider(option.value)}
+            >
+              {messages(option.label)}
+            </Button>
+          ))}
         </div>
+      </div>
 
-        {modeBuckets.length > 0 ? (
+      {modeBuckets.length > 0 ? (
+        <div className="space-y-1">
+          <span className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+            <T>Mode sweep</T>
+          </span>
           <div className="flex flex-wrap items-center gap-1">
-            <span className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
-              <T>Mode sweep</T>
-            </span>
             {modeBuckets.map(([mode, count]) => {
               const active = modeFilter === mode;
               return (
@@ -1277,13 +1255,15 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
               </Button>
             ) : null}
           </div>
-        ) : null}
+        </div>
+      ) : null}
 
-        {routeHotspots.length > 0 ? (
+      {routeHotspots.length > 0 ? (
+        <div className="space-y-1">
+          <span className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+            <T>Hotspots</T>
+          </span>
           <div className="flex flex-wrap items-center gap-1">
-            <span className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
-              <T>Hotspots</T>
-            </span>
             {routeHotspots.map(([routePath, count]) => {
               const active = pathFilter === routePath;
               return (
@@ -1293,7 +1273,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                   variant={active ? "secondary" : "ghost-muted"}
                   onClick={() => setPathFilter(active ? null : routePath)}
                 >
-                  <span className="max-w-28 truncate font-mono text-2xs">{routePath}</span>
+                  <span className="max-w-32 truncate font-mono text-2xs">{routePath}</span>
                   <Badge variant={active ? "info" : "outline"} size="sm">
                     {count}
                   </Badge>
@@ -1312,7 +1292,144 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
               </Button>
             ) : null}
           </div>
-        ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  const wideFilterRail =
+    !props.compact && wideRailOpen ? (
+      <aside className="hidden min-h-0 w-60 shrink-0 flex-col overflow-hidden border-r border-border/70 xl:flex">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2.5">
+          {filterControlsBody}
+        </div>
+      </aside>
+    ) : null;
+
+  const listPane = (
+    <div
+      className={
+        props.compact
+          ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+          : "flex min-h-0 w-88 shrink-0 flex-col overflow-hidden border-r border-border/70 xl:w-96 2xl:w-104"
+      }
+    >
+      <div className="shrink-0 space-y-1.5 border-b border-border/70 px-2.5 py-2">
+        {/* Ultra-compact top bar on wide screens (filter rail is on the left); full quick controls on narrower viewports */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex flex-wrap items-center gap-1">
+            {!props.compact ? (
+              <Button
+                size="xs"
+                variant={wideRailOpen ? "secondary" : "outline"}
+                className="hidden xl:inline-flex"
+                onClick={() => setWideRailOpen((open) => !open)}
+              >
+                <SlidersHorizontalIcon />
+                <span>
+                  <T>Filters</T>
+                </span>
+                {activeFilterCount > 0 ? (
+                  <Badge variant="info" size="sm">
+                    {activeFilterCount}
+                  </Badge>
+                ) : null}
+              </Button>
+            ) : null}
+            <Button
+              size="xs"
+              variant={compactFiltersOpen || activeFilterCount > 0 ? "secondary" : "outline"}
+              className={props.compact ? undefined : "xl:hidden"}
+              onClick={() => setCompactFiltersOpen((open) => !open)}
+            >
+              <SlidersHorizontalIcon />
+              <span>
+                <T>Filters</T>
+              </span>
+              {activeFilterCount > 0 ? (
+                <Badge variant="info" size="sm">
+                  {activeFilterCount}
+                </Badge>
+              ) : null}
+            </Button>
+            {filteredReports.length > 0 ? (
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                onClick={() => {
+                  if (allVisibleChecked) {
+                    setCheckedIds([]);
+                  } else {
+                    setCheckedIds(filteredReports.map((report) => report.id));
+                  }
+                }}
+              >
+                {allVisibleChecked ? <T>Unselect all</T> : <T>Select page</T>}
+              </Button>
+            ) : null}
+            {statusFilter === "in_progress" && filteredReports.length > 0 ? (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  setCheckedIds(filteredReports.map((report) => report.id));
+                  setBulkResolution("fixed");
+                  setBulkNotify(true);
+                  setBulkReplyOpen(true);
+                }}
+              >
+                <T>Ship & notify all</T>
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="flex items-center gap-1">
+            <span className="text-2xs text-muted-foreground tabular-nums">
+              {gt`${filteredReports.length} shown`}
+            </span>
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={gt`Refresh feedback`}
+              onClick={() => setRefreshTick((tick) => tick + 1)}
+              disabled={listLoading}
+            >
+              <RefreshCwIcon />
+            </Button>
+          </div>
+        </div>
+
+        {/* Quick inline search on narrower screens when filter drawer is collapsed */}
+        {!compactFiltersOpen ? (
+          <form
+            onSubmit={handleSearchSubmit}
+            className={
+              props.compact ? "flex items-center gap-1.5" : "flex items-center gap-1.5 xl:hidden"
+            }
+          >
+            <div className="min-w-0 flex-1">
+              <Input
+                size="compact"
+                placeholder={gt`Search message or player…`}
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+              />
+            </div>
+            <Button type="submit" size="icon-xs" variant="outline" aria-label={gt`Search`}>
+              <SearchIcon />
+            </Button>
+          </form>
+        ) : (
+          <div
+            className={
+              props.compact
+                ? "max-h-64 overflow-y-auto overscroll-contain border-t border-border/60 pt-2"
+                : "max-h-64 overflow-y-auto overscroll-contain border-t border-border/60 pt-2 xl:hidden"
+            }
+          >
+            {filterControlsBody}
+          </div>
+        )}
 
         {visibleCheckedCount > 0 ? (
           <div className="space-y-2 rounded-md border border-border/70 bg-muted/40 p-2">
@@ -1438,7 +1555,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
         {bulkNotice ? <p className="text-2xs text-success-foreground">{bulkNotice}</p> : null}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-gutter-both">
         {listError ? (
           <div className="p-4 text-xs text-destructive-foreground">{listError}</div>
         ) : listLoading && reports.length === 0 ? (
@@ -1461,8 +1578,8 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                   key={report.id}
                   className={
                     active
-                      ? "flex items-start gap-2 bg-accent/60 px-2.5 py-2.5"
-                      : "flex items-start gap-2 px-2.5 py-2.5 transition-colors hover:bg-accent/35"
+                      ? "flex items-start gap-2 bg-accent/60 px-2.5 py-2"
+                      : "flex items-start gap-2 px-2.5 py-2 transition-colors hover:bg-accent/35"
                   }
                 >
                   <button
@@ -1481,9 +1598,9 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                   <button
                     type="button"
                     onClick={() => setSelectedId(report.id)}
-                    className="flex min-w-0 flex-1 flex-col gap-1 text-left"
+                    className="flex min-w-0 flex-1 flex-col gap-0.5 text-left"
                   >
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1">
                       <Badge variant={statusVariant(report.status)} size="sm">
                         {messages(STATUS_LABELS[report.status])}
                       </Badge>
@@ -1529,7 +1646,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
         )}
       </div>
 
-      <div className="flex items-center justify-between border-t border-border/70 px-3 py-2 text-xs text-muted-foreground">
+      <div className="flex shrink-0 items-center justify-between border-t border-border/70 px-2.5 py-1.5 text-xs text-muted-foreground">
         <span className="tabular-nums">{gt`${total} total · p.${page} · J/K nav · F fix`}</span>
         <div className="flex items-center gap-1">
           <Button
@@ -1577,9 +1694,9 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
           <T>Select a feedback report to inspect or reply.</T>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both p-4">
-          <div className="mx-auto flex max-w-3xl flex-col gap-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-gutter-both p-3.5">
+          <div className="mx-auto flex max-w-none flex-col gap-3">
+            <div className="flex flex-wrap items-start justify-between gap-2.5">
               <div className="min-w-0 flex-1 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Badge variant={statusVariant(selectedReport.status)}>
@@ -1708,326 +1825,343 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
               </div>
             </div>
 
-            {rewardDrawerOpen && selectedReport.accountId ? (
-              <RewardReporterDrawer
-                accountId={selectedReport.accountId}
-                submitter={selectedReport.submitter}
-                reportId={selectedReport.id}
-                onClose={() => setRewardDrawerOpen(false)}
-                onRewarded={(summary) => {
-                  setRewardDrawerOpen(false);
-                  setSaveNotice(summary);
-                  if (selectedReport.canNotify && editMessage.trim().length === 0) {
-                    setEditStatus("done");
-                    setEditNotify(true);
-                    setEditResolution("answered");
-                    setEditMessage(
-                      gt`Thanks for reporting this. We added a reward to your account.`,
-                    );
-                  }
-                  props.onMutated();
-                }}
-              />
-            ) : null}
-
-            {(() => {
-              const telemetry = parseFeedbackTelemetry(selectedReport.message);
-              return (
-                <div className="rounded-lg border border-border bg-card p-3.5">
-                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-                    {telemetry.cleanMessage}
-                  </p>
-                  {telemetry.rawTag ? (
-                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                      {telemetry.deviceKind ? (
-                        <Badge variant="secondary" size="sm">
-                          {telemetry.deviceKind === "mobile" ? <SmartphoneIcon /> : <MonitorIcon />}
-                          <span>
-                            {telemetry.deviceKind === "mobile" ? (
-                              <T>Mobile touch</T>
-                            ) : (
-                              <T>Desktop</T>
-                            )}
+            <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-12">
+              <div className="space-y-3 xl:col-span-7">
+                {(() => {
+                  const telemetry = parseFeedbackTelemetry(selectedReport.message);
+                  return (
+                    <div className="rounded-lg border border-border bg-card p-3.5">
+                      <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+                        {telemetry.cleanMessage}
+                      </p>
+                      {telemetry.rawTag ? (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                          {telemetry.deviceKind ? (
+                            <Badge variant="secondary" size="sm">
+                              {telemetry.deviceKind === "mobile" ? (
+                                <SmartphoneIcon />
+                              ) : (
+                                <MonitorIcon />
+                              )}
+                              <span>
+                                {telemetry.deviceKind === "mobile" ? (
+                                  <T>Mobile touch</T>
+                                ) : (
+                                  <T>Desktop</T>
+                                )}
+                              </span>
+                            </Badge>
+                          ) : null}
+                          {telemetry.viewport ? (
+                            <Badge variant="outline" size="sm">
+                              {telemetry.viewport}
+                            </Badge>
+                          ) : null}
+                          {telemetry.browser ? (
+                            <Badge variant="outline" size="sm">
+                              {telemetry.browser}
+                            </Badge>
+                          ) : null}
+                          {telemetry.appHash ? (
+                            <Badge variant="outline" size="sm">
+                              {telemetry.appHash}
+                            </Badge>
+                          ) : null}
+                          {telemetry.contextLabel ? (
+                            <Badge variant="info" size="sm">
+                              {telemetry.contextLabel}
+                            </Badge>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-border/70 pt-2.5 text-2xs text-muted-foreground">
+                        {selectedReport.path ? (
+                          <span className="flex items-center gap-1 font-mono">
+                            <ExternalLinkIcon className="size-3" />
+                            {selectedReport.path}
                           </span>
-                        </Badge>
-                      ) : null}
-                      {telemetry.viewport ? (
-                        <Badge variant="outline" size="sm">
-                          {telemetry.viewport}
-                        </Badge>
-                      ) : null}
-                      {telemetry.browser ? (
-                        <Badge variant="outline" size="sm">
-                          {telemetry.browser}
-                        </Badge>
-                      ) : null}
-                      {telemetry.appHash ? (
-                        <Badge variant="outline" size="sm">
-                          {telemetry.appHash}
-                        </Badge>
-                      ) : null}
-                      {telemetry.contextLabel ? (
-                        <Badge variant="info" size="sm">
-                          {telemetry.contextLabel}
+                        ) : null}
+                        {selectedReport.clientBuild ? (
+                          <span className="font-mono">{gt`build ${selectedReport.clientBuild}`}</span>
+                        ) : null}
+                        {selectedReport.cloudflareVersion ? (
+                          <span className="font-mono">
+                            {gt`cf ${selectedReport.cloudflareVersion.slice(0, 12)}`}
+                          </span>
+                        ) : null}
+                        {selectedReport.respondedAt ? (
+                          <span>
+                            {gt`Replied ${formatShortDateTime(selectedReport.respondedAt)}`}
+                          </span>
+                        ) : null}
+                        {selectedReport.readAt ? (
+                          <span>
+                            {gt`Read by player ${formatShortDateTime(selectedReport.readAt)}`}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {selectedReport.hasScreenshot ? (
+                  <FeedbackScreenshotPreview reportId={selectedReport.id} />
+                ) : null}
+
+                {selectedReport.adminMessage ? (
+                  <div className="rounded-lg border border-border/80 bg-muted/40 p-3">
+                    <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+                      <span>
+                        <T>Previous reply sent to player</T>
+                      </span>
+                      {selectedReport.resolutionType ? (
+                        <Badge variant="success" size="sm">
+                          {selectedReport.resolutionType}
                         </Badge>
                       ) : null}
                     </div>
-                  ) : null}
-                  <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-border/70 pt-2.5 text-2xs text-muted-foreground">
-                    {selectedReport.path ? (
-                      <span className="flex items-center gap-1 font-mono">
-                        <ExternalLinkIcon className="size-3" />
-                        {selectedReport.path}
-                      </span>
-                    ) : null}
-                    {selectedReport.clientBuild ? (
-                      <span className="font-mono">{gt`build ${selectedReport.clientBuild}`}</span>
-                    ) : null}
-                    {selectedReport.cloudflareVersion ? (
-                      <span className="font-mono">
-                        {gt`cf ${selectedReport.cloudflareVersion.slice(0, 12)}`}
-                      </span>
-                    ) : null}
-                    {selectedReport.respondedAt ? (
-                      <span>{gt`Replied ${formatShortDateTime(selectedReport.respondedAt)}`}</span>
-                    ) : null}
-                    {selectedReport.readAt ? (
-                      <span>{gt`Read by player ${formatShortDateTime(selectedReport.readAt)}`}</span>
-                    ) : null}
-                  </div>
-                </div>
-              );
-            })()}
-
-            {selectedReport.hasScreenshot ? (
-              <FeedbackScreenshotPreview reportId={selectedReport.id} />
-            ) : null}
-
-            {selectedReport.adminMessage ? (
-              <div className="rounded-lg border border-border/80 bg-muted/40 p-3">
-                <div className="flex items-center gap-2 text-xs font-medium text-foreground">
-                  <span>
-                    <T>Previous reply sent to player</T>
-                  </span>
-                  {selectedReport.resolutionType ? (
-                    <Badge variant="success" size="sm">
-                      {selectedReport.resolutionType}
-                    </Badge>
-                  ) : null}
-                </div>
-                <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">
-                  {selectedReport.adminMessage}
-                </p>
-              </div>
-            ) : null}
-
-            <form
-              onSubmit={(event) => void handleSaveReport(event)}
-              className="space-y-3 rounded-lg border border-border bg-card p-3.5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-foreground">
-                  <T>Triage & reply</T>
-                </span>
-                {selectedReport.canNotify ? (
-                  <div className="flex flex-wrap items-center gap-1">
-                    {QUICK_REPLIES.map((template) => (
-                      <Button
-                        key={template.id}
-                        size="xs"
-                        variant="ghost-muted"
-                        onClick={() => {
-                          setEditStatus("done");
-                          setEditNotify(true);
-                          setEditResolution(template.resolution);
-                          setEditMessage(messages(template.text));
-                        }}
-                      >
-                        {messages(template.label)}
-                      </Button>
-                    ))}
+                    <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">
+                      {selectedReport.adminMessage}
+                    </p>
                   </div>
                 ) : null}
               </div>
 
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <span className="text-2xs font-medium text-muted-foreground">
-                    <T>Status</T>
-                  </span>
-                  <Select
-                    value={editStatus}
-                    onValueChange={(value) => {
-                      if (value) setEditStatus(value as FeedbackStatus);
+              <div className="space-y-3 xl:col-span-5">
+                {rewardDrawerOpen && selectedReport.accountId ? (
+                  <RewardReporterDrawer
+                    accountId={selectedReport.accountId}
+                    submitter={selectedReport.submitter}
+                    reportId={selectedReport.id}
+                    onClose={() => setRewardDrawerOpen(false)}
+                    onRewarded={(summary) => {
+                      setRewardDrawerOpen(false);
+                      setSaveNotice(summary);
+                      if (selectedReport.canNotify && editMessage.trim().length === 0) {
+                        setEditStatus("done");
+                        setEditNotify(true);
+                        setEditResolution("answered");
+                        setEditMessage(
+                          gt`Thanks for reporting this. We added a reward to your account.`,
+                        );
+                      }
+                      props.onMutated();
                     }}
-                  >
-                    <SelectTrigger size="sm">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectPopup>
-                      <SelectItem value="new">
-                        <T>New</T>
-                      </SelectItem>
-                      <SelectItem value="in_progress">
-                        <T>In progress</T>
-                      </SelectItem>
-                      <SelectItem value="on_hold">
-                        <T>On hold</T>
-                      </SelectItem>
-                      <SelectItem value="done">
-                        <T>Done</T>
-                      </SelectItem>
-                      <SelectItem value="dismissed">
-                        <T>Dismissed</T>
-                      </SelectItem>
-                    </SelectPopup>
-                  </Select>
-                </div>
+                  />
+                ) : null}
 
-                <div className="space-y-1">
-                  <span className="text-2xs font-medium text-muted-foreground">
-                    <T>Priority</T>
-                  </span>
-                  <Select
-                    value={editPriority}
-                    onValueChange={(value) => {
-                      if (value) setEditPriority(value as FeedbackPriority);
-                    }}
-                  >
-                    <SelectTrigger size="sm">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectPopup>
-                      <SelectItem value="low">
-                        <T>Low</T>
-                      </SelectItem>
-                      <SelectItem value="normal">
-                        <T>Normal</T>
-                      </SelectItem>
-                      <SelectItem value="high">
-                        <T>High</T>
-                      </SelectItem>
-                      <SelectItem value="urgent">
-                        <T>Urgent</T>
-                      </SelectItem>
-                    </SelectPopup>
-                  </Select>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <span className="text-2xs font-medium text-muted-foreground">
-                  <T>Internal note (owner-only)</T>
-                </span>
-                <Textarea
-                  size="sm"
-                  rows={2}
-                  placeholder={gt`Notes for yourself (never shown to players)`}
-                  value={editInternalNote}
-                  onChange={(event) => setEditInternalNote(event.target.value)}
-                />
-              </div>
-
-              {editStatus === "done" ? (
-                <div className="space-y-2.5 rounded-md border border-border/70 bg-muted/35 p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-medium text-foreground">
-                        <T>Notify submitter in-app</T>
+                <form
+                  onSubmit={(event) => void handleSaveReport(event)}
+                  className="space-y-2.5 rounded-lg border border-border bg-card p-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-foreground">
+                      <T>Triage & reply</T>
+                    </span>
+                    {selectedReport.canNotify ? (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {QUICK_REPLIES.map((template) => (
+                          <Button
+                            key={template.id}
+                            size="xs"
+                            variant="ghost-muted"
+                            onClick={() => {
+                              setEditStatus("done");
+                              setEditNotify(true);
+                              setEditResolution(template.resolution);
+                              setEditMessage(messages(template.text));
+                            }}
+                          >
+                            {messages(template.label)}
+                          </Button>
+                        ))}
                       </div>
-                      <div className="text-2xs text-muted-foreground">
-                        {selectedReport.canNotify ? (
-                          <T>Shows your reply message next time they open 256teams.</T>
-                        ) : (
-                          <T>
-                            This older report has no return address; save without a player reply.
-                          </T>
-                        )}
-                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <span className="text-2xs font-medium text-muted-foreground">
+                        <T>Status</T>
+                      </span>
+                      <Select
+                        value={editStatus}
+                        onValueChange={(value) => {
+                          if (value) setEditStatus(value as FeedbackStatus);
+                        }}
+                      >
+                        <SelectTrigger size="sm">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value="new">
+                            <T>New</T>
+                          </SelectItem>
+                          <SelectItem value="in_progress">
+                            <T>In progress</T>
+                          </SelectItem>
+                          <SelectItem value="on_hold">
+                            <T>On hold</T>
+                          </SelectItem>
+                          <SelectItem value="done">
+                            <T>Done</T>
+                          </SelectItem>
+                          <SelectItem value="dismissed">
+                            <T>Dismissed</T>
+                          </SelectItem>
+                        </SelectPopup>
+                      </Select>
                     </div>
-                    <Switch
+
+                    <div className="space-y-1">
+                      <span className="text-2xs font-medium text-muted-foreground">
+                        <T>Priority</T>
+                      </span>
+                      <Select
+                        value={editPriority}
+                        onValueChange={(value) => {
+                          if (value) setEditPriority(value as FeedbackPriority);
+                        }}
+                      >
+                        <SelectTrigger size="sm">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value="low">
+                            <T>Low</T>
+                          </SelectItem>
+                          <SelectItem value="normal">
+                            <T>Normal</T>
+                          </SelectItem>
+                          <SelectItem value="high">
+                            <T>High</T>
+                          </SelectItem>
+                          <SelectItem value="urgent">
+                            <T>Urgent</T>
+                          </SelectItem>
+                        </SelectPopup>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <span className="text-2xs font-medium text-muted-foreground">
+                      <T>Internal note (owner-only)</T>
+                    </span>
+                    <Textarea
                       size="sm"
-                      checked={selectedReport.canNotify && editNotify}
-                      disabled={!selectedReport.canNotify}
-                      onCheckedChange={setEditNotify}
+                      rows={2}
+                      placeholder={gt`Notes for yourself (never shown to players)`}
+                      value={editInternalNote}
+                      onChange={(event) => setEditInternalNote(event.target.value)}
                     />
                   </div>
 
-                  {selectedReport.canNotify && editNotify ? (
-                    <>
-                      <div className="space-y-1">
-                        <span className="text-2xs font-medium text-muted-foreground">
-                          <T>Reply badge</T>
-                        </span>
-                        <Select
-                          value={editResolution}
-                          onValueChange={(value) => {
-                            if (value) setEditResolution(value as FeedbackResolutionType);
-                          }}
-                        >
-                          <SelectTrigger size="sm">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectPopup>
-                            <SelectItem value="fixed">
-                              <T>Fixed</T>
-                            </SelectItem>
-                            <SelectItem value="added">
-                              <T>Added</T>
-                            </SelectItem>
-                            <SelectItem value="answered">
-                              <T>Answered</T>
-                            </SelectItem>
-                          </SelectPopup>
-                        </Select>
-                      </div>
-                      <div className="space-y-1">
-                        <span className="text-2xs font-medium text-muted-foreground">
-                          <T>Player message (3-600 chars)</T>
-                        </span>
-                        <Textarea
+                  {editStatus === "done" ? (
+                    <div className="space-y-2.5 rounded-md border border-border/70 bg-muted/35 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-medium text-foreground">
+                            <T>Notify submitter in-app</T>
+                          </div>
+                          <div className="text-2xs text-muted-foreground">
+                            {selectedReport.canNotify ? (
+                              <T>Shows your reply message next time they open 256teams.</T>
+                            ) : (
+                              <T>
+                                This older report has no return address; save without a player
+                                reply.
+                              </T>
+                            )}
+                          </div>
+                        </div>
+                        <Switch
                           size="sm"
-                          rows={3}
-                          placeholder={gt`Thanks for reporting. This is fixed in the latest update.`}
-                          value={editMessage}
-                          onChange={(event) => setEditMessage(event.target.value)}
+                          checked={selectedReport.canNotify && editNotify}
+                          disabled={!selectedReport.canNotify}
+                          onCheckedChange={setEditNotify}
                         />
                       </div>
-                    </>
+
+                      {selectedReport.canNotify && editNotify ? (
+                        <>
+                          <div className="space-y-1">
+                            <span className="text-2xs font-medium text-muted-foreground">
+                              <T>Reply badge</T>
+                            </span>
+                            <Select
+                              value={editResolution}
+                              onValueChange={(value) => {
+                                if (value) setEditResolution(value as FeedbackResolutionType);
+                              }}
+                            >
+                              <SelectTrigger size="sm">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectPopup>
+                                <SelectItem value="fixed">
+                                  <T>Fixed</T>
+                                </SelectItem>
+                                <SelectItem value="added">
+                                  <T>Added</T>
+                                </SelectItem>
+                                <SelectItem value="answered">
+                                  <T>Answered</T>
+                                </SelectItem>
+                              </SelectPopup>
+                            </Select>
+                          </div>
+                          <div className="space-y-1">
+                            <span className="text-2xs font-medium text-muted-foreground">
+                              <T>Player message (3-600 chars)</T>
+                            </span>
+                            <Textarea
+                              size="sm"
+                              rows={3}
+                              placeholder={gt`Thanks for reporting. This is fixed in the latest update.`}
+                              value={editMessage}
+                              onChange={(event) => setEditMessage(event.target.value)}
+                            />
+                          </div>
+                        </>
+                      ) : null}
+                    </div>
                   ) : null}
-                </div>
-              ) : null}
 
-              <div className="space-y-1">
-                <span className="text-2xs font-medium text-muted-foreground">
-                  <T>Audit reason (optional, auto-filled if blank)</T>
-                </span>
-                <Input
-                  size="sm"
-                  placeholder={gt`Reason logged to admin audit history`}
-                  value={editReason}
-                  onChange={(event) => setEditReason(event.target.value)}
-                />
+                  <div className="space-y-1">
+                    <span className="text-2xs font-medium text-muted-foreground">
+                      <T>Audit reason (optional, auto-filled if blank)</T>
+                    </span>
+                    <Input
+                      size="sm"
+                      placeholder={gt`Reason logged to admin audit history`}
+                      value={editReason}
+                      onChange={(event) => setEditReason(event.target.value)}
+                    />
+                  </div>
+
+                  {saveError ? (
+                    <p className="text-xs text-destructive-foreground">{saveError}</p>
+                  ) : null}
+                  {saveNotice ? (
+                    <p className="text-xs text-success-foreground">{saveNotice}</p>
+                  ) : null}
+
+                  <div className="flex justify-end">
+                    <Button type="submit" size="sm" variant="default" disabled={saving}>
+                      {saving ? <Spinner /> : <SendIcon />}
+                      <span>
+                        {editStatus === "done" && editNotify && selectedReport.canNotify ? (
+                          <T>Save & notify player</T>
+                        ) : (
+                          <T>Save changes</T>
+                        )}
+                      </span>
+                    </Button>
+                  </div>
+                </form>
               </div>
-
-              {saveError ? (
-                <p className="text-xs text-destructive-foreground">{saveError}</p>
-              ) : null}
-              {saveNotice ? <p className="text-xs text-success-foreground">{saveNotice}</p> : null}
-
-              <div className="flex justify-end">
-                <Button type="submit" size="sm" variant="default" disabled={saving}>
-                  {saving ? <Spinner /> : <SendIcon />}
-                  <span>
-                    {editStatus === "done" && editNotify && selectedReport.canNotify ? (
-                      <T>Save & notify player</T>
-                    ) : (
-                      <T>Save changes</T>
-                    )}
-                  </span>
-                </Button>
-              </div>
-            </form>
+            </div>
           </div>
         </div>
       )}
@@ -2036,6 +2170,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
+      {showDetailOnly ? null : wideFilterRail}
       {showDetailOnly ? null : listPane}
       {showListOnly ? null : detailPane}
     </div>

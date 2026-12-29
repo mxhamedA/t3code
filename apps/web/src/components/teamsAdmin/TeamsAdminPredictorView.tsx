@@ -517,7 +517,7 @@ export function TeamsAdminPredictorView(props: TeamsAdminPredictorViewProps) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-4 py-2.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <div className="w-56">
             <Select
@@ -620,39 +620,39 @@ export function TeamsAdminPredictorView(props: TeamsAdminPredictorViewProps) {
       ) : hubError && !hub ? (
         <div className="p-6 text-xs text-destructive-foreground">{hubError}</div>
       ) : !hub ? null : (
-        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both p-4">
-          <div className="mx-auto flex max-w-5xl flex-col gap-4">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-gutter-both p-3">
+          <div className="mx-auto flex max-w-7xl flex-col gap-3">
             {/* Top KPI strip */}
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-              <div className="rounded-lg border border-border bg-card px-3 py-2.5">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="rounded-lg border border-border bg-card px-2.5 py-1.5">
                 <div className="text-3xs uppercase tracking-wider text-muted-foreground">
                   <T>Members</T>
                 </div>
-                <div className="mt-1 text-lg font-semibold text-foreground tabular-nums">
+                <div className="mt-0.5 text-base font-semibold text-foreground tabular-nums">
                   {formatCompactNumber(hub.standings.length)}
                 </div>
               </div>
-              <div className="rounded-lg border border-border bg-card px-3 py-2.5">
+              <div className="rounded-lg border border-border bg-card px-2.5 py-1.5">
                 <div className="text-3xs uppercase tracking-wider text-muted-foreground">
                   <T>Round fixtures</T>
                 </div>
-                <div className="mt-1 text-lg font-semibold text-foreground tabular-nums">
+                <div className="mt-0.5 text-base font-semibold text-foreground tabular-nums">
                   {hub.fixtures.length}
                 </div>
               </div>
-              <div className="rounded-lg border border-border bg-card px-3 py-2.5">
+              <div className="rounded-lg border border-border bg-card px-2.5 py-1.5">
                 <div className="text-3xs uppercase tracking-wider text-muted-foreground">
                   <T>Scored</T>
                 </div>
-                <div className="mt-1 text-lg font-semibold text-foreground tabular-nums">
+                <div className="mt-0.5 text-base font-semibold text-foreground tabular-nums">
                   {`${hub.fixtures.filter((f) => Boolean(f.scoring_completed_at)).length} / ${hub.fixtures.length}`}
                 </div>
               </div>
-              <div className="rounded-lg border border-border bg-card px-3 py-2.5">
+              <div className="rounded-lg border border-border bg-card px-2.5 py-1.5">
                 <div className="text-3xs uppercase tracking-wider text-muted-foreground">
                   <T>Health</T>
                 </div>
-                <div className="mt-1 flex items-center gap-1.5 text-sm font-semibold">
+                <div className="mt-0.5 flex items-center gap-1.5 text-sm font-semibold">
                   {criticalAnomalies.length > 0 ? (
                     <span className="flex items-center gap-1 text-destructive-foreground">
                       <AlertTriangleIcon className="size-4" />

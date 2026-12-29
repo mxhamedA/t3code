@@ -355,7 +355,7 @@ export function TeamsAdminPlayersView(props: TeamsAdminPlayersViewProps) {
           : "flex min-h-0 w-80 shrink-0 flex-col overflow-hidden border-r border-border/70"
       }
     >
-      <div className="space-y-2 border-b border-border/70 p-3">
+      <div className="shrink-0 space-y-1.5 border-b border-border/70 px-2.5 py-2">
         <form onSubmit={handleSearchSubmit} className="flex items-center gap-1.5">
           <div className="min-w-0 flex-1">
             <Input
@@ -392,7 +392,7 @@ export function TeamsAdminPlayersView(props: TeamsAdminPlayersViewProps) {
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-gutter-both">
         {listError ? (
           <div className="p-4 text-xs text-destructive-foreground">{listError}</div>
         ) : listLoading && accounts.length === 0 ? (
@@ -520,7 +520,7 @@ export function TeamsAdminPlayersView(props: TeamsAdminPlayersViewProps) {
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="space-y-3 border-b border-border/70 p-4">
+          <div className="shrink-0 space-y-2 border-b border-border/70 px-3.5 py-2.5">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -639,8 +639,8 @@ export function TeamsAdminPlayersView(props: TeamsAdminPlayersViewProps) {
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both p-4">
-            <div className="mx-auto max-w-3xl">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-gutter-both p-3.5">
+            <div className="mx-auto max-w-6xl">
               {subTab === "balances" ? (
                 <PlayerBalancesSection account={detail} onUpdated={handleAccountUpdated} />
               ) : subTab === "membership" ? (

@@ -243,11 +243,17 @@ export function TeamsAdminWorkspace(props: TeamsAdminWorkspaceProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
-      <header className="flex shrink-0 flex-col gap-2 border-b border-border/70 px-4 py-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
+      <header
+        className={
+          compact
+            ? "flex shrink-0 flex-col gap-1.5 border-b border-border/70 px-3 py-2"
+            : "flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-1.5"
+        }
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             <ShieldCheckIcon className="size-4 shrink-0 text-muted-foreground" />
-            <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">
+            <h1 className="truncate text-xs font-semibold tracking-tight text-foreground">
               <T>256teams Admin</T>
             </h1>
             {authStatus.owner ? (
@@ -257,63 +263,68 @@ export function TeamsAdminWorkspace(props: TeamsAdminWorkspaceProps) {
             ) : null}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
-            {restoreBundledFrontend ? (
-              <Button size="xs" variant="ghost-muted" onClick={() => void restoreBundledFrontend()}>
-                <RotateCcwIcon />
-                {!compact ? (
-                  <span>
-                    <T>Stock UI</T>
-                  </span>
-                ) : null}
-              </Button>
-            ) : null}
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`Refresh overview`}
-              onClick={() => setOverviewTick((tick) => tick + 1)}
-              disabled={overviewLoading}
-            >
-              <RefreshCwIcon />
-            </Button>
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              disabled={signingOut}
-              onClick={() => void handleSignOut()}
-            >
-              {signingOut ? <Spinner /> : <LogOutIcon />}
+          {!compact ? <span className="h-4 w-px bg-border/80" aria-hidden="true" /> : null}
+
+          <nav
+            className="flex flex-wrap items-center gap-1"
+            aria-label={gt`256teams Admin sections`}
+          >
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <Button
+                  key={tab.id}
+                  size="xs"
+                  variant={activeTab === tab.id ? "secondary" : "ghost-muted"}
+                  onClick={() => setActiveTab(tab.id)}
+                >
+                  <Icon />
+                  <span>{tab.label}</span>
+                  {tab.count !== undefined && tab.count !== null && tab.count > 0 ? (
+                    <Badge variant="info" size="sm">
+                      {tab.count}
+                    </Badge>
+                  ) : null}
+                </Button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {restoreBundledFrontend ? (
+            <Button size="xs" variant="ghost-muted" onClick={() => void restoreBundledFrontend()}>
+              <RotateCcwIcon />
               {!compact ? (
                 <span>
-                  <T>Sign out</T>
+                  <T>Stock UI</T>
                 </span>
               ) : null}
             </Button>
-          </div>
+          ) : null}
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            aria-label={gt`Refresh overview`}
+            onClick={() => setOverviewTick((tick) => tick + 1)}
+            disabled={overviewLoading}
+          >
+            <RefreshCwIcon />
+          </Button>
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            disabled={signingOut}
+            onClick={() => void handleSignOut()}
+          >
+            {signingOut ? <Spinner /> : <LogOutIcon />}
+            {!compact ? (
+              <span>
+                <T>Sign out</T>
+              </span>
+            ) : null}
+          </Button>
         </div>
-
-        <nav className="flex flex-wrap items-center gap-1" aria-label={gt`256teams Admin sections`}>
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            return (
-              <Button
-                key={tab.id}
-                size="xs"
-                variant={activeTab === tab.id ? "secondary" : "ghost-muted"}
-                onClick={() => setActiveTab(tab.id)}
-              >
-                <Icon />
-                <span>{tab.label}</span>
-                {tab.count !== undefined && tab.count !== null && tab.count > 0 ? (
-                  <Badge variant="info" size="sm">
-                    {tab.count}
-                  </Badge>
-                ) : null}
-              </Button>
-            );
-          })}
-        </nav>
       </header>
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
