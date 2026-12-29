@@ -76,6 +76,7 @@ export function TeamsAdminWorkspace(props: TeamsAdminWorkspaceProps) {
   });
 
   const [deepLinkReportId, setDeepLinkReportId] = useState<string | null>(null);
+  const [deepLinkTargetThreadId, setDeepLinkTargetThreadId] = useState<string | null>(null);
   const [deepLinkAccountId, setDeepLinkAccountId] = useState<string | null>(null);
   const [auditTarget, setAuditTarget] = useState<string | undefined>(undefined);
   const navRequest = useTeamsAdminNavRequest();
@@ -86,6 +87,9 @@ export function TeamsAdminWorkspace(props: TeamsAdminWorkspaceProps) {
     setActiveTab(navRequest.tab);
     if (navRequest.reportId !== undefined) {
       setDeepLinkReportId(navRequest.reportId);
+    }
+    if (navRequest.targetThreadId !== undefined) {
+      setDeepLinkTargetThreadId(navRequest.targetThreadId);
     }
   }
 
@@ -333,6 +337,8 @@ export function TeamsAdminWorkspace(props: TeamsAdminWorkspaceProps) {
             key={deepLinkReportId ? `report:${deepLinkReportId}` : "feedback"}
             compact={compact}
             initialReportId={deepLinkReportId}
+            targetThreadId={deepLinkTargetThreadId}
+            onClearTargetThread={() => setDeepLinkTargetThreadId(null)}
             onOpenPlayer={openPlayerAccount}
             onOpenAudit={openAuditTarget}
             onMutated={() => setOverviewTick((tick) => tick + 1)}

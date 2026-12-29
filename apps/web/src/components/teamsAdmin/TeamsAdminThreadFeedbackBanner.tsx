@@ -1,7 +1,18 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { CheckCircle2Icon, ExternalLinkIcon, SendIcon, ShieldCheckIcon, XIcon } from "lucide-react";
+import {
+  CheckCircle2Icon,
+  CheckSquareIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  ExternalLinkIcon,
+  PlusIcon,
+  SendIcon,
+  ShieldCheckIcon,
+  SquareIcon,
+  XIcon,
+} from "lucide-react";
 import { type FormEvent, useState } from "react";
 
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -57,6 +68,8 @@ export function TeamsAdminThreadFeedbackBanner({ threadId }: { readonly threadId
   const linked = useLinkedFeedbackForThread(threadId);
 
   const [replyOpen, setReplyOpen] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  const [excludedIds, setExcludedIds] = useState<ReadonlyArray<string>>([]);
   const [resolution, setResolution] = useState<FeedbackResolutionType>("fixed");
   const [notify, setNotify] = useState(true);
   const [replyText, setReplyText] = useState(
@@ -68,17 +81,40 @@ export function TeamsAdminThreadFeedbackBanner({ threadId }: { readonly threadId
   if (linked.length === 0) return null;
 
   const first = linked[0]!;
-  const notifiableCount = linked.filter((item) => item.canNotify).length;
+  const excludedSet = new Set(excludedIds);
+  const activeTargets = linked.filter((item) => !excludedSet.has(item.id));
+  const notifiableCount = activeTargets.filter((item) => item.canNotify).length;
+  const totalNotifiable = linked.filter((item) => item.canNotify).length;
 
-  function handleOpenInAdmin() {
-    requestTeamsAdminNavigation({ tab: "feedback", reportId: first.id });
+  function toggleTarget(reportId: string) {
+    setExcludedIds((current) =>
+      current.includes(reportId) ? current.filter((id) => id !== reportId) : [...current, reportId],
+    );
+  }
+
+  function handleOpenInAdmin(reportId?: string) {
+    requestTeamsAdminNavigation({ tab: "feedback", reportId: reportId ?? first.id });
     void navigate({ to: "/pull-requests", search: { involvement: "all", state: "open" } });
   }
 
-  async function handleResolveLinked(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const shouldNotifyAny = notify && notifiableCount > 0;
-    if (shouldNotifyAny && replyText.trim().length < 3) {
+  function handleAddMoreFeedback() {
+    requestTeamsAdminNavigation({ tab: "feedback", reportId: null, targetThreadId: threadId });
+    void navigate({ to: "/pull-requests", search: { involvement: "all", state: "open" } });
+  }
+
+  async function resolveReports(
+    targets: typeof linked,
+    shouldNotify: boolean,
+    targetResolution: FeedbackResolutionType,
+    messageText: string,
+  ) {
+    if (targets.length === 0) {
+      setError(gt`Select at least 1 report to mark fixed.`);
+      return;
+    }
+    const targetNotifiable = targets.filter((item) => item.canNotify).length;
+    const willNotifyAny = shouldNotify && targetNotifiable > 0;
+    if (willNotifyAny && messageText.trim().length < 3) {
       setError(gt`Write a reply of at least 3 characters (or turn off notify).`);
       return;
     }
@@ -89,16 +125,16 @@ export function TeamsAdminThreadFeedbackBanner({ threadId }: { readonly threadId
     let notifiedCount = 0;
     let failedCount = 0;
 
-    for (const item of linked) {
+    for (const item of targets) {
       try {
         const { report } = await teamsAdminClient.getFeedback(item.id);
-        const notifyThis = notify && report.canNotify;
+        const notifyThis = shouldNotify && report.canNotify;
         await teamsAdminClient.updateFeedback(report.id, {
           status: "done",
           priority: report.priority,
           internalNote: report.internalNote,
           notify: notifyThis,
-          ...(notifyThis ? { resolutionType: resolution, message: replyText.trim() } : {}),
+          ...(notifyThis ? { resolutionType: targetResolution, message: messageText.trim() } : {}),
           version: report.version,
           commandId: newCommandId(),
           reason: `Resolved from linked T3 thread ${threadId}`,
@@ -114,6 +150,7 @@ export function TeamsAdminThreadFeedbackBanner({ threadId }: { readonly threadId
 
     if (resolvedIds.length > 0) {
       unlinkFeedbackFromThread(threadId, resolvedIds);
+      setExcludedIds((current) => current.filter((id) => !resolvedIds.includes(id)));
       void teamsAdminClient
         .getOverview()
         .then((overview) => {
@@ -133,7 +170,7 @@ export function TeamsAdminThreadFeedbackBanner({ threadId }: { readonly threadId
             : gt`Resolved ${resolvedIds.length} feedback reports`,
         description:
           notifiedCount > 0
-            ? gt`Marked done and queued reply notification for ${notifiedCount} player(s).`
+            ? gt`Marked fixed and notified ${notifiedCount} player(s) in-app.`
             : gt`Marked done in 256teams Admin.`,
       });
     }
@@ -143,6 +180,11 @@ export function TeamsAdminThreadFeedbackBanner({ threadId }: { readonly threadId
     } else {
       setReplyOpen(false);
     }
+  }
+
+  function handleResolveLinked(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void resolveReports(activeTargets, notify, resolution, replyText);
   }
 
   return (
@@ -156,6 +198,11 @@ export function TeamsAdminThreadFeedbackBanner({ threadId }: { readonly threadId
                 ? gt`Linked to ${first.submitter}'s ${first.category} report`
                 : gt`Linked to ${linked.length} 256teams feedback reports`}
             </span>
+            {linked.length > 1 && totalNotifiable > 0 ? (
+              <Badge variant="secondary" size="sm">
+                {gt`${totalNotifiable} can notify`}
+              </Badge>
+            ) : null}
             {first.path && linked.length === 1 ? (
               <Badge variant="outline" size="sm">
                 {first.path}
@@ -165,11 +212,15 @@ export function TeamsAdminThreadFeedbackBanner({ threadId }: { readonly threadId
         </AlertTitle>
         <AlertDescription>
           <div className="flex flex-col gap-2">
-            <p className="line-clamp-2 text-xs text-muted-foreground">
-              {linked.length === 1
-                ? first.message
-                : linked.map((item) => item.submitter).join(", ")}
-            </p>
+            {linked.length === 1 ? (
+              <p className="line-clamp-2 text-xs text-muted-foreground">{first.message}</p>
+            ) : !listOpen && !replyOpen ? (
+              <p className="line-clamp-1 text-xs text-muted-foreground">
+                {linked
+                  .map((item) => (item.path ? `${item.submitter} (${item.path})` : item.submitter))
+                  .join(" · ")}
+              </p>
+            ) : null}
 
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
@@ -182,21 +233,108 @@ export function TeamsAdminThreadFeedbackBanner({ threadId }: { readonly threadId
               >
                 <CheckCircle2Icon />
                 <span>
-                  <T>Mark fixed & reply</T>
+                  {linked.length === 1 ? (
+                    <T>Mark fixed & notify</T>
+                  ) : (
+                    gt`Notify all fixed (${linked.length})`
+                  )}
                 </span>
               </Button>
-              <Button size="xs" variant="outline" onClick={handleOpenInAdmin}>
+              {linked.length > 1 ? (
+                <Button
+                  size="xs"
+                  variant={listOpen ? "secondary" : "outline"}
+                  onClick={() => setListOpen((open) => !open)}
+                >
+                  {listOpen ? <ChevronUpIcon /> : <ChevronDownIcon />}
+                  <span>{gt`Reports (${linked.length})`}</span>
+                </Button>
+              ) : null}
+              <Button size="xs" variant="outline" onClick={handleAddMoreFeedback}>
+                <PlusIcon />
+                <span>
+                  <T>Add more</T>
+                </span>
+              </Button>
+              <Button size="xs" variant="ghost-muted" onClick={() => handleOpenInAdmin()}>
                 <ExternalLinkIcon />
                 <span>
-                  <T>Open in Admin</T>
+                  <T>Admin</T>
                 </span>
               </Button>
             </div>
 
+            {linked.length > 1 && (listOpen || replyOpen) ? (
+              <div className="max-h-44 divide-y divide-border/60 overflow-y-auto overscroll-contain rounded-md border border-border/70 bg-background/70">
+                {linked.map((item) => {
+                  const selected = !excludedSet.has(item.id);
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex items-start justify-between gap-2 px-2.5 py-1.5 text-xs"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleTarget(item.id)}
+                        className="flex min-w-0 flex-1 items-start gap-2 text-left"
+                      >
+                        <span className="mt-0.5 shrink-0 text-muted-foreground">
+                          {selected ? (
+                            <CheckSquareIcon className="size-3.5 text-foreground" />
+                          ) : (
+                            <SquareIcon className="size-3.5 opacity-60" />
+                          )}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-1">
+                            <span className="font-medium text-foreground">{item.submitter}</span>
+                            <Badge variant="outline" size="sm">
+                              {item.category}
+                            </Badge>
+                            {item.path ? (
+                              <span className="font-mono text-2xs text-muted-foreground">
+                                {item.path}
+                              </span>
+                            ) : null}
+                            {!item.canNotify ? (
+                              <span className="text-2xs text-muted-foreground">
+                                <T>(no return address)</T>
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="mt-0.5 line-clamp-1 block text-2xs text-muted-foreground">
+                            {item.message}
+                          </span>
+                        </span>
+                      </button>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <Button
+                          size="icon-xs"
+                          variant="ghost-muted"
+                          aria-label={gt`Inspect report in Admin`}
+                          onClick={() => handleOpenInAdmin(item.id)}
+                        >
+                          <ExternalLinkIcon />
+                        </Button>
+                        <Button
+                          size="icon-xs"
+                          variant="ghost-muted"
+                          aria-label={gt`Unlink this report`}
+                          onClick={() => unlinkFeedbackFromThread(threadId, [item.id])}
+                        >
+                          <XIcon />
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+
             {replyOpen ? (
               <form
-                onSubmit={(event) => void handleResolveLinked(event)}
-                className="mt-1 space-y-2 rounded-md border border-border/70 bg-background/80 p-2.5"
+                onSubmit={handleResolveLinked}
+                className="mt-0.5 space-y-2 rounded-md border border-border/70 bg-background/80 p-2.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <div className="flex flex-wrap items-center gap-1">
@@ -217,7 +355,7 @@ export function TeamsAdminThreadFeedbackBanner({ threadId }: { readonly threadId
                   <div className="flex items-center gap-1.5">
                     <span className="text-2xs text-muted-foreground">
                       {notifiableCount > 0
-                        ? gt`Notify (${notifiableCount})`
+                        ? gt`Notify ${notifiableCount} of ${activeTargets.length}`
                         : gt`No return address`}
                     </span>
                     <Switch
@@ -259,7 +397,7 @@ export function TeamsAdminThreadFeedbackBanner({ threadId }: { readonly threadId
                       rows={2}
                       value={replyText}
                       onChange={(event) => setReplyText(event.target.value)}
-                      placeholder={gt`Reply sent to player(s) in-app`}
+                      placeholder={gt`Reply sent to all checked player(s) in-app`}
                     />
                   </div>
                 ) : null}
@@ -275,10 +413,17 @@ export function TeamsAdminThreadFeedbackBanner({ threadId }: { readonly threadId
                   >
                     <T>Cancel</T>
                   </Button>
-                  <Button type="submit" size="xs" variant="default" disabled={busy}>
+                  <Button
+                    type="submit"
+                    size="xs"
+                    variant="default"
+                    disabled={busy || activeTargets.length === 0}
+                  >
                     {busy ? <Spinner /> : <SendIcon />}
                     <span>
-                      {notify && notifiableCount > 0 ? <T>Resolve & notify</T> : <T>Mark done</T>}
+                      {notify && notifiableCount > 0
+                        ? gt`Notify & mark fixed (${activeTargets.length})`
+                        : gt`Mark fixed (${activeTargets.length})`}
                     </span>
                   </Button>
                 </div>
@@ -288,7 +433,7 @@ export function TeamsAdminThreadFeedbackBanner({ threadId }: { readonly threadId
         </AlertDescription>
         <AlertAction>
           <Button
-            aria-label={gt`Unlink feedback report from thread`}
+            aria-label={gt`Unlink all feedback reports from thread`}
             onClick={() => unlinkFeedbackFromThread(threadId)}
             size="icon-xs"
             variant="ghost-muted"

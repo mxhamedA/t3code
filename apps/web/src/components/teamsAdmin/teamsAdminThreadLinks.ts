@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import type { FeedbackReport } from "./teamsAdminClient";
+import { parseFeedbackTelemetry } from "./teamsAdminLaunch";
 import type { TeamsAdminTab } from "./TeamsAdminWorkspace";
 
 const STORAGE_KEY = "t3code.teams256.threadLinks.v1";
@@ -19,6 +20,7 @@ export interface TeamsAdminNavRequest {
   readonly seq: number;
   readonly tab: TeamsAdminTab;
   readonly reportId?: string | null;
+  readonly targetThreadId?: string | null;
 }
 
 type ThreadLinkMap = Record<string, ReadonlyArray<LinkedFeedbackRef>>;
@@ -82,11 +84,12 @@ function saveLinkMap(next: ThreadLinkMap) {
 }
 
 export function toLinkedFeedbackRef(report: FeedbackReport): LinkedFeedbackRef {
+  const cleanMessage = parseFeedbackTelemetry(report.message).cleanMessage;
   return {
     id: report.id,
     submitter: report.submitter,
     category: report.category,
-    message: report.message.slice(0, 200),
+    message: cleanMessage.slice(0, 220),
     path: report.path,
     canNotify: report.canNotify,
   };
@@ -153,12 +156,14 @@ export function useLinkedFeedbackForThread(threadId: string): ReadonlyArray<Link
 export function requestTeamsAdminNavigation(target: {
   readonly tab: TeamsAdminTab;
   readonly reportId?: string | null;
+  readonly targetThreadId?: string | null;
 }) {
   navSeq += 1;
   navRequest = {
     seq: navSeq,
     tab: target.tab,
     ...(target.reportId !== undefined ? { reportId: target.reportId } : {}),
+    ...(target.targetThreadId !== undefined ? { targetThreadId: target.targetThreadId } : {}),
   };
   for (const listener of navListeners) listener();
 }

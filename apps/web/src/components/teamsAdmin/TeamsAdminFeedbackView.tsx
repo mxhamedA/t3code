@@ -10,6 +10,7 @@ import {
   ImageIcon,
   MessageSquarePlusIcon,
   MonitorIcon,
+  PlusIcon,
   RefreshCwIcon,
   SearchIcon,
   SendIcon,
@@ -17,6 +18,7 @@ import {
   SmartphoneIcon,
   SquareIcon,
   UserIcon,
+  XIcon,
 } from "lucide-react";
 import { type FormEvent, useEffect, useEffectEvent, useState } from "react";
 
@@ -68,6 +70,8 @@ import { linkFeedbackReportsToThread, toLinkedFeedbackRef } from "./teamsAdminTh
 interface TeamsAdminFeedbackViewProps {
   readonly compact: boolean;
   readonly initialReportId?: string | null | undefined;
+  readonly targetThreadId?: string | null | undefined;
+  readonly onClearTargetThread?: () => void;
   readonly onOpenPlayer: (accountId: string) => void;
   readonly onOpenAudit: (targetId: string) => void;
   readonly onMutated: () => void;
@@ -539,7 +543,8 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     setSelectedId(props.initialReportId);
   }
 
-  const [checkedIds, setCheckedIds] = useState<ReadonlyArray<string>>([]);
+  const [selectedById, setSelectedById] = useState<Readonly<Record<string, FeedbackReport>>>({});
+  const [lastCheckedId, setLastCheckedId] = useState<string | null>(null);
   const [onlyScreenshot, setOnlyScreenshot] = useState(false);
   const [onlyNotifiable, setOnlyNotifiable] = useState(false);
   const [buildFilter, setBuildFilter] = useState<"all" | "latest" | "older">("all");
@@ -889,6 +894,9 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     } else if (key === "f" && selectedReport && !launchingThread) {
       event.preventDefault();
       void handleFixInThread([selectedReport]);
+    } else if (key === "x" && selectedReport) {
+      event.preventDefault();
+      toggleChecked(selectedReport, false);
     }
   });
 
@@ -904,14 +912,66 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     setAppliedSearch(searchInput.trim());
   }
 
-  function toggleChecked(reportId: string) {
-    setCheckedIds((current) =>
-      current.includes(reportId) ? current.filter((id) => id !== reportId) : [...current, reportId],
-    );
+  function toggleChecked(report: FeedbackReport, shiftKey: boolean) {
+    if (shiftKey && lastCheckedId) {
+      const anchorIndex = filteredReports.findIndex((item) => item.id === lastCheckedId);
+      const currentIndex = filteredReports.findIndex((item) => item.id === report.id);
+      if (anchorIndex >= 0 && currentIndex >= 0) {
+        const start = Math.min(anchorIndex, currentIndex);
+        const end = Math.max(anchorIndex, currentIndex);
+        const slice = filteredReports.slice(start, end + 1);
+        setSelectedById((current) => {
+          const next = { ...current };
+          for (const item of slice) {
+            next[item.id] = item;
+          }
+          return next;
+        });
+        setLastCheckedId(report.id);
+        return;
+      }
+    }
+    setSelectedById((current) => {
+      if (current[report.id]) {
+        const next = { ...current };
+        delete next[report.id];
+        return next;
+      }
+      return { ...current, [report.id]: report };
+    });
+    setLastCheckedId(report.id);
   }
 
+  function clearSelectedBatch() {
+    setSelectedById({});
+    setLastCheckedId(null);
+    setBulkReplyOpen(false);
+  }
+
+  function selectAllOnPage() {
+    setSelectedById((current) => {
+      const next = { ...current };
+      for (const report of filteredReports) {
+        next[report.id] = report;
+      }
+      return next;
+    });
+  }
+
+  function unselectAllOnPage() {
+    setSelectedById((current) => {
+      const next = { ...current };
+      for (const report of filteredReports) {
+        delete next[report.id];
+      }
+      return next;
+    });
+  }
+
+  const selectedBatchReports = Object.values(selectedById);
+
   async function handleBulkStatus(targetStatus: "in_progress" | "done" | "dismissed") {
-    const targets = filteredReports.filter((report) => checkedIds.includes(report.id));
+    const targets = selectedBatchReports;
     if (targets.length === 0) return;
     setBulkBusy(true);
     setBulkNotice(null);
@@ -919,12 +979,16 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     let failedCount = 0;
     for (const report of targets) {
       try {
-        await teamsAdminClient.updateFeedback(report.id, {
+        const latest = await teamsAdminClient
+          .getFeedback(report.id)
+          .then((res) => res.report)
+          .catch(() => report);
+        await teamsAdminClient.updateFeedback(latest.id, {
           status: targetStatus,
-          priority: report.priority,
-          internalNote: report.internalNote,
+          priority: latest.priority,
+          internalNote: latest.internalNote,
           notify: false,
-          version: report.version,
+          version: latest.version,
           commandId: newCommandId(),
           reason: `Bulk feedback update to ${targetStatus}`,
         });
@@ -934,8 +998,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
       }
     }
     setBulkBusy(false);
-    setCheckedIds([]);
-    setBulkReplyOpen(false);
+    clearSelectedBatch();
     setBulkNotice(
       failedCount > 0
         ? gt`Updated ${updatedCount} reports (${failedCount} skipped or conflicted).`
@@ -947,7 +1010,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
 
   async function handleBulkReplyResolve(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const targets = filteredReports.filter((report) => checkedIds.includes(report.id));
+    const targets = selectedBatchReports;
     if (targets.length === 0) return;
     const hasAnyNotifiable = targets.some((report) => report.canNotify);
     if (bulkNotify && hasAnyNotifiable && bulkReplyText.trim().length < 3) {
@@ -960,15 +1023,19 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     let notifiedCount = 0;
     let failedCount = 0;
     for (const report of targets) {
-      const notifyThis = bulkNotify && report.canNotify;
       try {
-        await teamsAdminClient.updateFeedback(report.id, {
+        const latest = await teamsAdminClient
+          .getFeedback(report.id)
+          .then((res) => res.report)
+          .catch(() => report);
+        const notifyThis = bulkNotify && latest.canNotify;
+        await teamsAdminClient.updateFeedback(latest.id, {
           status: "done",
-          priority: report.priority,
-          internalNote: report.internalNote,
+          priority: latest.priority,
+          internalNote: latest.internalNote,
           notify: notifyThis,
           ...(notifyThis ? { resolutionType: bulkResolution, message: bulkReplyText.trim() } : {}),
-          version: report.version,
+          version: latest.version,
           commandId: newCommandId(),
           reason: notifyThis
             ? `Bulk resolved (${bulkResolution}) with player reply`
@@ -981,8 +1048,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
       }
     }
     setBulkBusy(false);
-    setCheckedIds([]);
-    setBulkReplyOpen(false);
+    clearSelectedBatch();
     setBulkNotice(
       failedCount > 0
         ? gt`Resolved ${updatedCount} (${notifiedCount} notified, ${failedCount} failed).`
@@ -1039,10 +1105,16 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
     setSaving(false);
   }
 
-  const visibleCheckedReports = filteredReports.filter((report) => checkedIds.includes(report.id));
-  const visibleCheckedCount = visibleCheckedReports.length;
+  const selectedBatchCount = selectedBatchReports.length;
+  const selectedNotifiableCount = selectedBatchReports.filter((report) => report.canNotify).length;
+  const visibleCheckedCount = filteredReports.filter((report) =>
+    Boolean(selectedById[report.id]),
+  ).length;
   const allVisibleChecked =
     filteredReports.length > 0 && visibleCheckedCount === filteredReports.length;
+  const pinnedTargetThread = props.targetThreadId
+    ? (openTargetThreads.find((thread) => thread.id === props.targetThreadId) ?? null)
+    : null;
   const hasQuickFilter =
     onlyScreenshot ||
     onlyNotifiable ||
@@ -1076,7 +1148,6 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
               variant={statusFilter === filter.value ? "secondary" : "ghost-muted"}
               onClick={() => {
                 setStatusFilter(filter.value);
-                setCheckedIds([]);
                 setPage(1);
               }}
             >
@@ -1104,7 +1175,6 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
           value={categoryFilter}
           onValueChange={(value) => {
             setCategoryFilter(value ?? "all");
-            setCheckedIds([]);
             setPage(1);
           }}
         >
@@ -1358,13 +1428,13 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                 variant="ghost-muted"
                 onClick={() => {
                   if (allVisibleChecked) {
-                    setCheckedIds([]);
+                    unselectAllOnPage();
                   } else {
-                    setCheckedIds(filteredReports.map((report) => report.id));
+                    selectAllOnPage();
                   }
                 }}
               >
-                {allVisibleChecked ? <T>Unselect all</T> : <T>Select page</T>}
+                {allVisibleChecked ? <T>Unselect page</T> : <T>Select page</T>}
               </Button>
             ) : null}
             {statusFilter === "in_progress" && filteredReports.length > 0 ? (
@@ -1372,7 +1442,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                 size="xs"
                 variant="outline"
                 onClick={() => {
-                  setCheckedIds(filteredReports.map((report) => report.id));
+                  selectAllOnPage();
                   setBulkResolution("fixed");
                   setBulkNotify(true);
                   setBulkReplyOpen(true);
@@ -1431,21 +1501,109 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
           </div>
         )}
 
-        {visibleCheckedCount > 0 ? (
-          <div className="space-y-2 rounded-md border border-border/70 bg-muted/40 p-2">
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="mr-1 text-2xs font-medium text-foreground tabular-nums">
-                {gt`${visibleCheckedCount} selected`}
-              </span>
+        {pinnedTargetThread ? (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1.5 text-2xs">
+            <span className="truncate text-foreground">
+              {gt`Picking feedback to add to "${pinnedTargetThread.title}"`}
+            </span>
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={gt`Stop targeting thread`}
+              onClick={() => props.onClearTargetThread?.()}
+            >
+              <XIcon />
+            </Button>
+          </div>
+        ) : null}
+
+        {selectedBatchCount > 0 ? (
+          <div className="space-y-2 rounded-md border border-border/80 bg-muted/45 p-2">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <div className="flex flex-wrap items-center gap-1">
+                <Badge variant="info" size="sm">
+                  {gt`${selectedBatchCount} selected`}
+                </Badge>
+                {selectedNotifiableCount > 0 ? (
+                  <span className="text-2xs text-muted-foreground tabular-nums">
+                    {gt`${selectedNotifiableCount} can notify`}
+                  </span>
+                ) : null}
+              </div>
               <Button
                 size="xs"
-                variant="default"
+                variant="ghost-muted"
+                disabled={bulkBusy}
+                onClick={clearSelectedBatch}
+              >
+                <T>Clear</T>
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1">
+              {pinnedTargetThread ? (
+                <Button
+                  size="xs"
+                  variant="default"
+                  disabled={bulkBusy || launchingThread}
+                  onClick={() => {
+                    const key = `${pinnedTargetThread.environmentId}::${pinnedTargetThread.id}`;
+                    const batch = selectedBatchReports;
+                    clearSelectedBatch();
+                    props.onClearTargetThread?.();
+                    void handleSendToOpenThread(batch, key);
+                  }}
+                >
+                  {launchingThread ? <Spinner /> : <MessageSquarePlusIcon />}
+                  <span className="max-w-44 truncate">
+                    {gt`Add ${selectedBatchCount} to "${pinnedTargetThread.title}"`}
+                  </span>
+                </Button>
+              ) : null}
+              <Button
+                size="xs"
+                variant={pinnedTargetThread ? "outline" : "default"}
                 disabled={bulkBusy || launchingThread}
-                onClick={() => void handleFixInThread(visibleCheckedReports)}
+                onClick={() => {
+                  const batch = selectedBatchReports;
+                  clearSelectedBatch();
+                  void handleFixInThread(batch);
+                }}
               >
                 {launchingThread ? <Spinner /> : <MessageSquarePlusIcon />}
-                <span>{gt`Fix ${visibleCheckedCount} in thread`}</span>
+                <span>{gt`Add ${selectedBatchCount} to 1 thread`}</span>
               </Button>
+              {openTargetThreads.length > 0 ? (
+                <div className="w-40">
+                  <Select
+                    value=""
+                    onValueChange={(value) => {
+                      if (!value) return;
+                      const batch = selectedBatchReports;
+                      clearSelectedBatch();
+                      props.onClearTargetThread?.();
+                      void handleSendToOpenThread(batch, value);
+                    }}
+                  >
+                    <SelectTrigger size="compact">
+                      <SelectValue placeholder={gt`Add to open thread…`} />
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {openTargetThreads.map((thread) => (
+                        <SelectItem
+                          key={`${thread.environmentId}::${thread.id}`}
+                          value={`${thread.environmentId}::${thread.id}`}
+                        >
+                          {thread.title}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </div>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1">
               <Button
                 size="xs"
                 variant={bulkReplyOpen ? "secondary" : "outline"}
@@ -1454,7 +1612,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
               >
                 <SendIcon />
                 <span>
-                  <T>Reply & resolve</T>
+                  <T>Notify all fixed</T>
                 </span>
               </Button>
               <Button
@@ -1480,17 +1638,6 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                 onClick={() => void handleBulkStatus("dismissed")}
               >
                 <T>Dismiss</T>
-              </Button>
-              <Button
-                size="xs"
-                variant="ghost-muted"
-                disabled={bulkBusy}
-                onClick={() => {
-                  setCheckedIds([]);
-                  setBulkReplyOpen(false);
-                }}
-              >
-                <T>Clear</T>
               </Button>
             </div>
 
@@ -1543,7 +1690,9 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                   <Button type="submit" size="xs" variant="default" disabled={bulkBusy}>
                     {bulkBusy ? <Spinner /> : <SendIcon />}
                     <span>
-                      {bulkNotify ? <T>Resolve & notify selected</T> : <T>Resolve selected</T>}
+                      {bulkNotify
+                        ? gt`Notify & mark fixed (${selectedBatchCount})`
+                        : gt`Mark fixed (${selectedBatchCount})`}
                     </span>
                   </Button>
                 </div>
@@ -1570,7 +1719,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
           <div className="divide-y divide-border/70">
             {filteredReports.map((report) => {
               const active = report.id === activeSelectedId;
-              const checked = checkedIds.includes(report.id);
+              const checked = Boolean(selectedById[report.id]);
               const isOlder = isOlderBuildReport(report);
               const telemetry = parseFeedbackTelemetry(report.message);
               return (
@@ -1578,21 +1727,25 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
                   key={report.id}
                   className={
                     active
-                      ? "flex items-start gap-2 bg-accent/60 px-2.5 py-2"
-                      : "flex items-start gap-2 px-2.5 py-2 transition-colors hover:bg-accent/35"
+                      ? checked
+                        ? "flex items-start gap-2 border-l-2 border-l-primary bg-accent/65 px-2.5 py-2"
+                        : "flex items-start gap-2 bg-accent/60 px-2.5 py-2"
+                      : checked
+                        ? "flex items-start gap-2 border-l-2 border-l-primary bg-primary/5 px-2.5 py-2 transition-colors hover:bg-accent/40"
+                        : "flex items-start gap-2 px-2.5 py-2 transition-colors hover:bg-accent/35"
                   }
                 >
                   <button
                     type="button"
                     aria-label={gt`Select report`}
                     aria-pressed={checked}
-                    onClick={() => toggleChecked(report.id)}
-                    className="mt-0.5 shrink-0 text-muted-foreground hover:text-foreground"
+                    onClick={(event) => toggleChecked(report, event.shiftKey)}
+                    className="-m-1 mt-0 shrink-0 p-1 text-muted-foreground hover:text-foreground"
                   >
                     {checked ? (
-                      <CheckSquareIcon className="size-3.5 text-foreground" />
+                      <CheckSquareIcon className="size-4 text-primary" />
                     ) : (
-                      <SquareIcon className="size-3.5 opacity-60" />
+                      <SquareIcon className="size-4 opacity-60" />
                     )}
                   </button>
                   <button
@@ -1647,7 +1800,7 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
       </div>
 
       <div className="flex shrink-0 items-center justify-between border-t border-border/70 px-2.5 py-1.5 text-xs text-muted-foreground">
-        <span className="tabular-nums">{gt`${total} total · p.${page} · J/K nav · F fix`}</span>
+        <span className="tabular-nums">{gt`${total} total · p.${page} · J/K nav · X select · F fix`}</span>
         <div className="flex items-center gap-1">
           <Button
             size="xs"
@@ -1729,6 +1882,16 @@ export function TeamsAdminFeedbackView(props: TeamsAdminFeedbackViewProps) {
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="xs"
+                  variant={selectedById[selectedReport.id] ? "secondary" : "outline"}
+                  onClick={() => toggleChecked(selectedReport, false)}
+                >
+                  {selectedById[selectedReport.id] ? <CheckSquareIcon /> : <PlusIcon />}
+                  <span>
+                    {selectedById[selectedReport.id] ? <T>In batch</T> : <T>Add to batch</T>}
+                  </span>
+                </Button>
                 <Button
                   size="xs"
                   variant="default"
